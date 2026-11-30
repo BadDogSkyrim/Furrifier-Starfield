@@ -1,8 +1,9 @@
 """The furrifier's output numbers its masters the Starfield way, read from its raw bytes.
 
 Starfield numbers a plugin's masters by kind (fsftools.formids): full masters among themselves,
-the plugin's own records at the count of full masters, a small master as FE + its small number +
-a 12-bit object, a medium one as FD + its medium number + a 16-bit object. Writing positions
+a small master as FE + its small number + a 12-bit object, a medium one as FD + its medium number
++ a 16-bit object. A small plugin's own records are FE + its count of small masters, as Bethesda
+writes them; the count of full masters, which FSFTools wrote until 2026-11-30, xEdit calls a HITME. Writing positions
 instead (as Skyrim and Fallout 4 do) pointed FSFNPC.esm's hair, in the small FSFHair.esm, at
 SFBGS00D's NAVM 0x8B4 (Bad Dog's xEdit, 2026-11-26), and shifted every override of a DLC NPC.
 
@@ -146,13 +147,50 @@ def test_the_kept_hair_is_referenced_in_the_small_hair_plugin(output):
     assert hair[into_hair[0] & 0xFFF][1].endswith('Hair_Cropped'), hair[into_hair[0] & 0xFFF]
 
 
-def test_own_records_take_the_count_of_full_masters(output):
+def own_numbering(path, kinds_of):
+    """(the own prefix a small plugin writes, mask, the full-count form esplib used to write) for
+    the small plugin at `path`: FE + its count of small masters, as Bethesda writes them (SFBGS004
+    FE000xxx, SFBGS047 FE001xxx). xEdit calls the full-master count a HITME."""
+    _, masters = header(path)
+    slots, n_full = numbering(masters, {m: kinds_of(m) for m in masters})
+    n_small = sum(1 for k, _ in slots.values() if k == 'small')
+    return 0xFE000000 | n_small << 12, 0xFFFFF000, n_full
+
+
+def check_own_numbering(path, kinds_of):
+    """Every record is a master's or carries the own prefix, and no 4-byte value names an own
+    record in the old full-count form. Returns the own records."""
+    prefix, mask, n_full = own_numbering(path, kinds_of)
+    recs = raw_records(path)
+    own = [(sig, edid, fid) for sig, edid, fid, _ in recs if fid & mask == prefix]
+    assert own, f'{path.name} has records of its own'
+    objs = {fid & 0xFFF for _, _, fid in own}
+    old = [(edid, f'{fid:08X}') for _, edid, fid, _ in recs if fid >> 24 == n_full]
+    assert not old, f'{path.name}: own records in the full-count form: {old[:5]}'
+    stale = [(edid, s, f'{v:08X}') for _, edid, _, vals in recs for s, v in vals
+             if v >> 24 == n_full and v & 0xFFFFFF in objs]
+    assert not stale, f'{path.name}: references in the full-count form: {stale[:5]}'
+    refs = [v for _, _, _, vals in recs for _, v in vals if v & mask == prefix]
+    assert refs, f'{path.name} refers to its own records'
+    assert {v & 0xFFF for v in refs} <= objs, 'every own reference names an own record'
+    return own
+
+
+def test_own_records_take_fe_and_the_count_of_small_masters(output):
     out, masters, kinds, _ = output
-    _, n_full = numbering(masters, kinds)
-    known = {encoded(s, 0) >> 24 for s in numbering(masters, kinds)[0].values()}
-    own = [(sig, edid, fid) for sig, edid, fid, _ in raw_records(out) if fid >> 24 not in known]
-    assert own, 'the crowd test makes records of our own'
-    assert {fid >> 24 for _, _, fid in own} == {n_full}, sorted({f'{fid >> 24:02X}' for _, _, fid in own})
+    assert kind(out) == 'small'
+    check_own_numbering(out, lambda m: kinds[m])
+
+
+def test_the_hair_plugins_own_records_take_fe_too(output):
+    out, _, _, _ = output
+    hair = out.parent / 'FSFHair.esm'
+    assert kind(hair) == 'small'
+
+    def kinds_of(m):
+        here = out.parent / m
+        return kind(here if here.is_file() else Path(game_data()) / m)
+    check_own_numbering(hair, kinds_of)
 
 
 def test_a_tint_plugin_in_its_own_folder_reads(tmp_path):
@@ -198,3 +236,47 @@ def test_every_reference_resolves_through_the_load_order(output):
     tank = mine.get_record_by_editor_id(DLC_NPC)
     chain = ps.get_override_chain(mine.normalize_form_id(tank.form_id))
     assert chain[0].plugin.file_path.name.lower() == DLC.lower(), [r.plugin.file_path.name for r in chain]
+
+
+def _old_hair_plugin():
+    """A light hair plugin as FSFTools wrote it before 2026-11-30: masters Starfield and FSF (both
+    full), its own HDPT and FLST numbered 02 (the count of full masters), the HDPT's RNAM naming
+    the FLST."""
+    from esplib import Plugin, Record
+    from esplib.utils import FormID
+    out = Plugin()
+    out.header.version = 0.96
+    out.header.is_esl = out.header.is_esm = True
+    out.header.masters = ['Starfield.esm', 'FSF.esm']
+    out.header.master_sizes = [0, 0]
+    for m in out.header.masters:
+        out.set_master_kind(m, 'full')
+    flst = Record('FLST', FormID(0x02000802))
+    flst.add_subrecord('EDID', 'X_HairRaces')
+    hdpt = Record('HDPT', FormID(0x02000801))
+    hdpt.add_subrecord('EDID', 'X_Hair')
+    hdpt.add_subrecord('RNAM', struct.pack('<I', 0x02000802))
+    hdpt.add_subrecord('HNAM', struct.pack('<I', 0x00012345))      # a vanilla record: left alone
+    out.add_record(flst)
+    out.add_record(hdpt)
+    return out, hdpt, flst
+
+
+def test_an_old_hair_plugin_is_rewritten_the_bethesda_way():
+    from fsftools.hair_stage import _grow_masters
+    out, hdpt, flst = _old_hair_plugin()
+    _grow_masters(out, list(out.header.masters), None)
+    assert (int(hdpt.form_id.value), int(flst.form_id.value)) == (0xFE000801, 0xFE000802)
+    assert struct.unpack('<I', hdpt.get_subrecord('RNAM').data)[0] == 0xFE000802
+    assert struct.unpack('<I', hdpt.get_subrecord('HNAM').data)[0] == 0x00012345
+
+
+def test_a_new_small_master_moves_the_hair_plugins_own_records(monkeypatch):
+    from fsftools import formids
+    from fsftools.hair_stage import _grow_masters
+    out, hdpt, _ = _old_hair_plugin()
+    _grow_masters(out, list(out.header.masters), None)
+    monkeypatch.setattr(formids, 'settle', lambda p, plugins: p.set_master_kind('Tiny.esm', 'small'))
+    _grow_masters(out, out.header.masters + ['Tiny.esm'], None)
+    assert int(hdpt.form_id.value) == 0xFE001801, f'{int(hdpt.form_id.value):08X}'
+    assert struct.unpack('<I', hdpt.get_subrecord('RNAM').data)[0] == 0xFE001802

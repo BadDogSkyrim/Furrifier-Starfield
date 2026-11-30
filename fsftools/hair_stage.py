@@ -597,33 +597,56 @@ def _light_ids(out) -> int:
 
 
 def _grow_masters(out, masters: List[str], plugins):
-    """The plugin with its master list grown to `masters` (new names appended). Its own records'
-    FormIDs, and references to them, follow the own index (Starfield: the count of full masters, so
-    only a new full master moves it); their object IDs, which name them in the game (it's a light
-    plugin), stay. Appending doesn't change how the earlier masters are written."""
+    """The plugin with its master list grown to `masters` (new names appended), its own records'
+    FormIDs, and references to them, written afresh. A small plugin's own records are FE + its
+    count of small masters (fsftools.formids), so a new small master moves them; and a hair plugin
+    written before 2026-11-30 numbered them after its full masters, which xEdit calls a HITME.
+    Their object IDs, which name them in the game (it's a light plugin), stay. Appending doesn't
+    change how the earlier masters are written."""
+    from esplib.exceptions import PluginError
     from esplib.utils import FormID
     from fsftools import formids
     have = list(out.header.masters)
     if [m.lower() for m in masters[:len(have)]] != [m.lower() for m in have]:
         raise ValueError(f'masters {masters} would reorder {have}')
-    if len(masters) == len(have):
-        return out
-    old = out.own_file_index() << 24
-    out.header.masters = list(masters)
-    out.header.master_sizes = [0] * len(masters)
-    formids.settle(out, plugins)
-    new = out.own_file_index() << 24
-    if new == old:
-        return out
-    for rec in out:
-        value = int(rec.form_id.value)
-        if value & 0xFF000000 == old:
-            rec.form_id = FormID(new | (value & 0xFFFFFF))
-        for sr in rec.subrecords:
-            if sr.signature in ('RNAM', 'MNAM', 'LNAM', 'HNAM') and len(sr.data) == 4:
-                ref = struct.unpack('<I', sr.data)[0]
-                if ref & 0xFF000000 == old:
-                    sr.data = struct.pack('<I', new | (ref & 0xFFFFFF))
+
+    def own_object(value: int):
+        """The object ID if `value` names one of out's own records, read by the masters as they
+        are now; else None."""
+        if value == 0:
+            return None
+        try:
+            master, obj = out.decode_form_id(value)
+        except PluginError:
+            return None
+        return obj if master is None else None
+
+    records = [(rec, own_object(int(rec.form_id.value))) for rec in out]
+    refs = [(sr, own_object(struct.unpack('<I', sr.data)[0])) for rec, _ in records for sr in rec.subrecords
+            if sr.signature in ('RNAM', 'MNAM', 'LNAM', 'HNAM') and len(sr.data) == 4]
+    if len(masters) != len(have):
+        out.header.masters = list(masters)
+        out.header.master_sizes = [0] * len(masters)
+        formids.settle(out, plugins)
+    def rewritten(obj):
+        """The own FormID for `obj`, or None when it doesn't fit a light plugin: a plugin from before
+        11-26 numbered them past FFF, and _light_ids renumbers those, references and all, by their
+        values as they stand."""
+        if obj is None:
+            return None
+        try:
+            return out.encode_form_id(None, obj)
+        except PluginError:
+            return None
+
+    for rec, obj in records:
+        new = rewritten(obj)
+        if new is not None and new != int(rec.form_id.value):
+            rec.form_id = FormID(new)
+    for sr, obj in refs:
+        new = rewritten(obj)
+        if new is not None:
+            sr.data = struct.pack('<I', new)
     return out
 
 

@@ -37,3 +37,14 @@ def game_data() -> Path:
                 os.link(TEST_PLUGIN, linked)
             os.environ['FSF_TEST_VIEW'] = str(VIEW)
     return _view[0]
+
+
+def with_kinds(plugin):
+    """`plugin` with each master's kind (full, small, medium) read from its header -- beside the
+    plugin, else in game_data() -- so fsftools.formids can decode its FormIDs. Returns it."""
+    from esplib.plugin import master_kind_from_flags, read_tes4_flags
+    for m in plugin.header.masters:
+        here = Path(plugin.file_path).parent / m
+        path = here if here.is_file() else game_data() / m
+        plugin.set_master_kind(m, master_kind_from_flags(read_tes4_flags(path)[0]))
+    return plugin

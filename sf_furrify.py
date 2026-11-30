@@ -25,8 +25,9 @@ from fsftools.config import load_scheme, load_builtin, load_races
 from fsftools.plugin_loader import (discover_data_dir, load_order_for_plugin,
                            load_full_order, load_plugins, enumerate_human_npcs,
                            npc_sex)
-from fsftools.crowd_builder import (CROWD_RACE, CrowdError, RETIRED_PLUGIN, add_crowd, copy_skeleton, crowd_plan,
-                           crowd_skeleton_paths, write_test_batch)
+from fsftools.crowd_builder import (CROWD_RACE, CrowdError, RETIRED_PLUGIN, add_crowd, check_beard_colors,
+                                    check_beard_models, copy_skeleton, crowd_plan, crowd_skeleton_paths,
+                                    write_test_batch)
 from fsftools.furrify_npc import plan_individual_furrification, NpcChange
 from fsftools.progress import Progress
 from fsftools.race_pieces import add_race_pieces
@@ -173,6 +174,13 @@ def main():
 
     # What each race offers; a config naming something its plugins lack stops here.
     base_avm = avm_index(plugins, order)
+    if crowds:
+        try:
+            check_beard_colors(crowds, base_avm)
+            check_beard_models(crowds, data_dir)
+        except CrowdError as e:
+            print(f"ERROR: {e}")
+            return 2
     appearances = {}
     try:
         for edid, r in races.items():

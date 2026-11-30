@@ -54,6 +54,7 @@ HEAD_LISTS = {'LL_Crowd_Heads' + suffix: body for body, suffix in BODY_EDID.item
 HAIR_LIST_PREFIX = 'LL_Crowd_Hairs'
 LVLF_USE_ALL = 4
 MODEL = {'male': 'MOD2', 'female': 'MOD3'}
+NO_MODEL = r'Actors\FSFCanine\Mesh\NoModel.nif'     # nothing to draw: a sex's model when it has no ruff
 MORPH_SIG = {'male': 'NAM4', 'female': 'NAM6'}
 HEAD_TEMPLATE = 'FSF_AA_CrowdHead_fox_md1_NOTPLAYABLE'
 TAIL_SLOT_BIT = 1 << 15
@@ -74,6 +75,29 @@ def z(s: str) -> bytes:
 
 def u32(v: int) -> bytes:
     return struct.pack('<I', v)
+
+
+def set_sex_models(arma, nifs) -> None:
+    """Each sex's model (MOD2 male, MOD3 female) from `nifs`, {sex: nif}. A sex with no nif gets
+    NO_MODEL, a nif with nothing to draw. With no MOD3, or an empty one, the game falls back to the
+    male model -- vanilla's male-only addons (AA_Clothes_Child_CoraCoe) dress both sexes that way --
+    and female wolf crowd NPCs wore the male ruff (2026-11-30). NO_MODEL fixed it in game."""
+    for sex, sig in MODEL.items():
+        subs = arma.get_subrecords(sig)
+        if len(subs) != 1:
+            raise CrowdError(f"{arma.editor_id}: {len(subs)} {sig}, expected 1")
+        subs[0].data = z(nifs.get(sex) or NO_MODEL)
+
+
+def check_beard_models(plan, data_dir) -> None:
+    """A race with a head pair whose ruff is one sex's only needs NO_MODEL deployed (under Meshes):
+    it's the model of the sex the ruff leaves bare. It ships with FSF."""
+    races = sorted(race for race, rp in plan.races.items()
+                   if any(bool(p.male.get('beard')) != bool(p.female.get('beard'))
+                          for pairs in rp.heads.values() for p in pairs))
+    if races and not (Path(data_dir) / 'Meshes' / NO_MODEL).is_file():
+        raise CrowdError(f"{', '.join(races)}: crowd ruffs need Meshes\\{NO_MODEL} in Data, the model a "
+                         f"ruff gives the sex without one; it isn't there. It ships with FSF")
 
 
 # ---------------------------------------------------------------- the plan: no records yet
@@ -231,6 +255,23 @@ def _beard_colors(race_edid, manifests) -> Optional[str]:
     return next(iter(named.values()), None)
 
 
+def check_beard_colors(plan, avm) -> None:
+    """Every race whose crowd heads wear ruffs names a colour group the load order defines: a Simple
+    AVM group by that name (`avm`: race_data.avm_index, the race tint plugins left out, since only
+    one is ever active). The game crashes drawing a ruff whose group isn't there: the wolf crowd's
+    FSFWolf_Crowd_Beard_Colors, defined nowhere, crashed it before chargen and in New Atlantis
+    (2026-11-30)."""
+    from fsftools.race_data import KIND_SIMPLE
+    missing = [(race, rp.beard_colors) for race, rp in sorted(plan.races.items())
+               if rp.beard_colors and (KIND_SIMPLE, rp.beard_colors) not in avm]
+    if missing:
+        raise CrowdError('; '.join(f"{race}: its crowd ruffs name the beard colour group {name}, which no "
+                                   f"plugin in the load order defines (a Simple AVM group with that TNAM). "
+                                   f"Make one, as FSF.esm's SimpleGroup_FSFFox_Crowd_Beard_Colors, or name "
+                                   f"an existing group in the crowd recipes' [beards] colors"
+                                   for race, name in missing))
+
+
 def crowd_outfits(plugins, order) -> list:
     """Every winning outfit holding a crowd head list: [(outfit, head list, hair list)]."""
     found = []
@@ -276,10 +317,12 @@ class CrowdBuilder:
 
     def _local_ref(self, rec) -> int:
         """A record of this plugin as a reference is written: esplib only finalizes the record's own
-        formID at save, not raw reference bytes. Starfield's own index is the count of full masters
-        (fsftools.formids); the masters have settled by the time the crowd is built."""
+        formID at save, not raw reference bytes. Starfield numbers a small plugin's own records FE +
+        its count of small masters (fsftools.formids); the masters have settled by the time the
+        crowd is built."""
         from fsftools import formids
-        return formids.encoder_for(self.masters, self.plugins).own(int(rec.form_id.value) & 0xFFFFFF)
+        return formids.encoder_for(self.masters, self.plugins).own(int(rec.form_id.value) & 0xFFFFFF,
+                                                                  self.out.own_kind())
 
     def _new_copy(self, source, new_edid, name=None):
         """A new record from a source record. A vanilla FULL is a string-table ID, meaningless here."""
@@ -434,8 +477,7 @@ class CrowdBuilder:
         """Vanilla's crowd hair addon with each sex's ruff as that sex's model, in the beard slot,
         naming the race's colour group. `nifs` is {sex: nif}, for the sexes whose head has a ruff.
 
-        A sex with no ruff gets an empty model rather than none, because removing MOD2 or MOD3 leaves
-        its FLLDs out of step and xEdit misparses the rest. Each ruff takes its morph from the race
+        A sex with no ruff has no model (set_sex_models). Each ruff takes its morph from the race
         plugin's addon that has it as that sex's model, so it follows the face."""
         key = tuple((sex, nifs[sex].lower()) for sex in MODEL if sex in nifs)
         if key in self.beards:
@@ -446,10 +488,10 @@ class CrowdBuilder:
         if arma.get_subrecord('MNAM').get_uint32() != 1:
             raise CrowdError('AA_CrowdHair_Business_NOTPLAYABLE is no longer a Simple AVM addon')
         self._set(arma, 'TNAM', z(colors))
+        set_sex_models(arma, nifs)
         morphs = []
         for sex, sig in MODEL.items():
             nif = nifs.get(sex)
-            self._set(arma, sig, z(nif) if nif else b'\0')
             if not nif:
                 continue
             who = self._head_name(nif)

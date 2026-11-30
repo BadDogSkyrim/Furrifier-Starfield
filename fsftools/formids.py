@@ -4,16 +4,27 @@ A Starfield plugin numbers its masters by kind, not by position (measured on CK-
 2026-11-26; esplib Plugin.decode_form_id / encode_form_id do it):
 
     full master     its number among the full masters
-    own records     the count of full masters, also in a small plugin
     small master    FE + 12-bit small-master number + 12-bit object
     medium master   FD + 8-bit medium-master number + 16-bit object
+
+and its own records as the next master of its own kind (2026-11-30, as Bethesda's plugins do:
+SFBGS004 FE000xxx, SFBGS047 FE001xxx):
+
+    full plugin     the count of full masters
+    small plugin    FE + the count of small masters + 12-bit object
+    medium plugin   FD + the count of medium masters + 16-bit object
+
+Until 2026-11-30 FSFTools wrote a small plugin's own records with the count of full masters, as
+some mod plugins do (GSN.esm, CM-MegaMod.esm). The game takes both, but xEdit calls that a HITME;
+esplib still reads it as the plugin's own.
 
 So a FormID's top byte is NOT the master's position once a plugin has a small or medium master
 (FSFHair.esm, SFBGS003.esm...). Writing positions pointed FSFNPC.esm's hair at SFBGS00D's records.
 Every FSFTools reader and writer goes through here, so there's one encoding.
 
-Appending a master never changes how the earlier ones are written. The plugin's own index does
-change, when a full master is appended, so write own references once the masters have settled.
+Appending a master never changes how the earlier ones are written. The plugin's own prefix does
+change, when a master of the plugin's own kind is appended (a small master, for a small plugin),
+so write own references once the masters have settled.
 """
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -73,7 +84,9 @@ def could_be_reference(value: int, plugin) -> bool:
         except Exception:
             return False
         return True
-    return 1 <= hi <= plugin.own_file_index() and value & 0xFFFFFF >= 0x800
+    # Up to the count of full masters: a full master, or (in a full plugin, or a small one written
+    # the old way) the plugin's own record.
+    return 1 <= hi <= plugin.full_master_count() and value & 0xFFFFFF >= 0x800
 
 
 class Encoder:
@@ -107,12 +120,17 @@ class Encoder:
             raise ValueError(f"{name} is not a master of the output")
         return self.at(i, obj)
 
-    def own(self, obj: int) -> int:
-        """A reference to the plugin's own object `obj`, by the masters as they are now."""
-        return self._codec.encode_form_id(None, obj)
-
-    def own_index(self) -> int:
-        return self._codec.own_file_index()
+    def own(self, obj: int, kind: str) -> int:
+        """A reference to the plugin's own object `obj`, by the masters as they are now. `kind`:
+        the plugin's own kind, 'full', 'small' or 'medium' (Plugin.own_kind): a small plugin's own
+        records are FE + its count of small masters, a medium one's FD + its medium count."""
+        from esplib.exceptions import PluginError
+        self._codec.header.is_esl = kind == 'small'
+        self._codec.header.is_medium = kind == 'medium'
+        try:
+            return self._codec.encode_form_id(None, obj)
+        except PluginError as e:
+            raise ValueError(str(e)) from None
 
     def kind(self, name: str) -> str:
         return self._codec.master_kind(name)
@@ -136,7 +154,7 @@ def encoder_for(masters: List[str], plugins) -> Encoder:
 
 def settle(out, plugins) -> None:
     """Tell `out` each master's kind, before it's saved: esplib stamps the plugin's own FormIDs at
-    save time, and in Starfield that needs the count of full masters. The masters are in Data,
+    save time, and in Starfield that needs the masters' kinds. The masters are in Data,
     not beside an output written somewhere else."""
     enc = Encoder(list(out.header.masters), plugins)
     for name in out.header.masters:

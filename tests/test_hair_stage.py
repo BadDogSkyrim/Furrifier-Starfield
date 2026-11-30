@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fsftools.hair_stage import fitted_edid, race_list_edid, wants  # noqa: E402
 from tests import tt  # noqa: E402
-from tests.fsfdata import BUILTIN, RACES, SCHEME, game_data  # noqa: E402
+from tests.fsfdata import BUILTIN, RACES, SCHEME, game_data, with_kinds  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -77,7 +77,7 @@ def hair_only(out: Path, races: Path):
 def records(path: Path):
     from esplib import Plugin
     Plugin._load_string_tables = lambda self: None
-    p = Plugin.load(str(path))
+    p = with_kinds(Plugin.load(str(path)))
     return p, {(r.signature, r.editor_id): r for r in p}
 
 
@@ -124,21 +124,25 @@ def test_hair_only_fits_the_included_hairs(fitted):
 
 def own_ids(plugin):
     """{(signature, EDID): object ID} of the records a plugin defines itself."""
-    own = len(plugin.header.masters)
-    return {(r.signature, r.editor_id): int(r.form_id.value) & 0xFFFFFF for r in plugin
-            if int(r.form_id.value) >> 24 == own}
+    from fsftools import formids
+    return {(r.signature, r.editor_id): formids.object_id(int(r.form_id.value), plugin) for r in plugin
+            if formids.is_own(int(r.form_id.value), plugin)}
 
 
 def references_resolve(plugin):
     """Every RNAM/MNAM/HNAM/LNAM naming the plugin itself lands on one of its own records."""
-    own = len(plugin.header.masters)
-    mine = {int(r.form_id.value) for r in plugin if int(r.form_id.value) >> 24 == own}
+    from fsftools import formids
+    mine = {int(r.form_id.value) for r in plugin if formids.is_own(int(r.form_id.value), plugin)}
     bad = []
     for r in plugin:
         for sr in r.subrecords:
             if sr.signature in ('RNAM', 'MNAM', 'HNAM', 'LNAM') and len(sr.data) == 4:
                 v = int.from_bytes(sr.data, 'little')
-                if v >> 24 == own and v not in mine:
+                try:
+                    own = formids.is_own(v, plugin)
+                except ValueError:
+                    own = False
+                if own and v not in mine:
                     bad.append((r.editor_id, sr.signature, f'{v:08X}'))
     return bad
 
@@ -167,8 +171,8 @@ def chargen_list(recs, fid):
 
 def named(plugin, values):
     """FormIDs in a plugin as (the file each belongs to, object ID)."""
-    masters = list(plugin.header.masters) + [plugin.file_path.name]
-    return [(masters[v >> 24].lower(), v & 0xFFFFFF) for v in values]
+    from fsftools import formids
+    return [formids.key(v, plugin) for v in values]
 
 
 def test_fitted_hairs_are_chargen_options(fitted):
@@ -183,7 +187,7 @@ def test_fitted_hairs_are_chargen_options(fitted):
     for sex, fid in CHARGEN_LISTS.items():
         lists = []
         for name in ('Starfield.esm', 'FSFPlayer_FOX.esm', 'FSFPlayer_HYENA.esm'):
-            src = Plugin.load(str(game_data() / name), only_signatures=['FLST'])
+            src = with_kinds(Plugin.load(str(game_data() / name), only_signatures=['FLST']))
             rec = next(r for r in src if int(r.form_id.value) == fid)
             lists.append(named(src, [int.from_bytes(s.data[:4], 'little') for s in rec.get_subrecords('LNAM')]))
         vanilla, fox, hyena = lists
@@ -261,12 +265,13 @@ def test_a_plugin_numbered_past_the_light_range_is_repaired(fitted):
     tmp, out, _ = fitted
     path = out / 'FSFHair.esm'
     Plugin._load_string_tables = lambda self: None
-    plugin = Plugin.load(str(path))
-    own = len(plugin.header.masters) << 24
+    from fsftools import formids
+    plugin = with_kinds(Plugin.load(str(path)))
+    old = plugin.full_master_count() << 24        # as FSFTools numbered its own records then
     moved = {}
-    for i, r in enumerate(sorted((r for r in plugin if int(r.form_id.value) & 0xFF000000 == own),
+    for i, r in enumerate(sorted((r for r in plugin if formids.is_own(int(r.form_id.value), plugin)),
                                  key=lambda r: int(r.form_id.value))):
-        moved[int(r.form_id.value)] = own | (0x3D9B1 + i)
+        moved[int(r.form_id.value)] = old | (0x3D9B1 + i)
         r.form_id = FormID(moved[int(r.form_id.value)])
     for r in plugin:
         for sr in r.subrecords:

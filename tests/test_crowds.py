@@ -9,10 +9,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-from fsfdata import BUILTIN, RACES, game_data  # noqa: E402
+from fsfdata import BUILTIN, RACES, game_data, with_kinds  # noqa: E402
 sys.path.insert(0, str(ROOT))
 from fsftools.config import BreedDef, RaceConfig, SchemeConfig  # noqa: E402
-from fsftools.crowd_builder import CrowdError, crowd_plan, whole_shares, write_test_batch  # noqa: E402
+from fsftools.crowd_builder import (NO_MODEL, CrowdError, check_beard_colors, check_beard_models,  # noqa: E402
+                                    crowd_plan, set_sex_models, whole_shares, write_test_batch)
 from fsftools.plugin_loader import load_full_order, load_order_for_plugin, load_plugins  # noqa: E402
 
 OUTFITS = 39
@@ -58,7 +59,7 @@ class Output:
 
     def __init__(self, path, game):
         from esplib import Plugin
-        self.plugin = Plugin.load(str(path))
+        self.plugin = with_kinds(Plugin.load(str(path)))
         self.game = game
         self.vanilla = game.get_plugin('Starfield.esm')
         self.fsf = game.get_plugin('FSF.esm')
@@ -215,6 +216,79 @@ def test_female_beards_alone_still_name_their_colours(tmp_path):
     assert crowd_plan({'R': race}, SchemeConfig(proportions={'R': 100})).races['R'].beard_colors == 'Fem_Colors'
 
 
+def _two_sex_addon():
+    """An addon laid out like vanilla's AA_CrowdHair_Business_NOTPLAYABLE: both models, six FLLDs."""
+    from esplib import Record
+    from esplib.utils import FormID
+    a = Record('ARMA', FormID(0x800))
+    a.add_subrecord('EDID', 'A')
+    for sig, data in (('MOD2', b'm.nif\0'), ('FLLD', b'\1\0\0\0'), ('MOD3', b'f.nif\0'),
+                      *[('FLLD', b'\1\0\0\0')] * 5, ('MNAM', b'\1\0\0\0')):
+        a.add_subrecord(sig, data)
+    return a
+
+
+def test_a_one_sex_beard_gives_the_other_sex_a_model_with_nothing_in_it():
+    """A crowd beard for one sex gives the other sex NoModel.nif, a nif with nothing to draw. With
+    no MOD3, or an empty one, the game falls back to the male model -- which is how vanilla's
+    male-only addons dress both sexes (AA_Clothes_Child_CoraCoe) -- and female wolf crowd NPCs
+    grew the male ruff (Bad Dog, 2026-11-30, wolf_m2f1_11, wolf_m4f3_19). NoModel.nif fixed it in
+    game the same day."""
+    a = _two_sex_addon()
+    set_sex_models(a, {'male': r'Beards\m.nif'})
+    sigs = [s.signature for s in a.subrecords]
+    assert sigs == ['EDID', 'MOD2', 'FLLD', 'MOD3'] + ['FLLD'] * 5 + ['MNAM'], sigs
+    assert a.get_subrecord('MOD2').get_string() == r'Beards\m.nif'
+    assert a.get_subrecord('MOD3').get_string() == NO_MODEL
+
+    a = _two_sex_addon()
+    set_sex_models(a, {'female': 'f2.nif'})
+    assert a.get_subrecord('MOD2').get_string() == NO_MODEL
+    assert a.get_subrecord('MOD3').get_string() == 'f2.nif'
+
+    a = _two_sex_addon()
+    set_sex_models(a, {'male': 'm2.nif', 'female': 'f2.nif'})
+    assert (a.get_subrecord('MOD2').get_string(), a.get_subrecord('MOD3').get_string()) == ('m2.nif', 'f2.nif')
+
+
+def test_beards_need_the_empty_model_in_data(tmp_path):
+    """A race with a head pair whose ruff is one sex's only needs NoModel.nif deployed: without it,
+    the bare sex's model is a missing file. Pairs bearded on both sides, or neither, don't."""
+    from types import SimpleNamespace
+
+    def race(*pairs):
+        return SimpleNamespace(heads={'b': [SimpleNamespace(male=m, female=f) for m, f in pairs]})
+    ruff, bare = {'beard': 'Ruff01'}, {}
+    plan = SimpleNamespace(races={'WolfR': race((bare, bare), (ruff, bare)),
+                                  'FoxR': race((ruff, ruff), (bare, bare))})
+    with pytest.raises(CrowdError) as e:
+        check_beard_models(plan, tmp_path)
+    assert NO_MODEL in str(e.value) and 'WolfR' in str(e.value) and 'FoxR' not in str(e.value), e.value
+    check_beard_models(SimpleNamespace(races={'FoxR': plan.races['FoxR']}), tmp_path)
+    path = tmp_path / 'Meshes' / NO_MODEL
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b'nif')
+    check_beard_models(plan, tmp_path)
+
+
+def test_a_beard_colour_group_no_plugin_defines_is_an_error():
+    """The ruffs' colour group must be a Simple AVM group in the load order. The wolf crowd recipes
+    named FSFWolf_Crowd_Beard_Colors, which nothing defined, and the game crashed drawing a bearded
+    wolf crowd head: before chargen, and in New Atlantis (Bad Dog, 2026-11-30)."""
+    from types import SimpleNamespace
+    from fsftools.race_data import KIND_COMPLEX, KIND_SIMPLE
+    plan = SimpleNamespace(races={'FoxR': SimpleNamespace(beard_colors='Fox_Beards'),
+                                  'WolfR': SimpleNamespace(beard_colors='Wolf_Beards'),
+                                  'BareR': SimpleNamespace(beard_colors=None)})
+    avm = {(KIND_SIMPLE, 'Fox_Beards'): object(), (KIND_COMPLEX, 'Wolf_Beards'): object()}
+    with pytest.raises(CrowdError) as e:
+        check_beard_colors(plan, avm)
+    assert 'WolfR' in str(e.value) and 'Wolf_Beards' in str(e.value), e.value
+    assert 'FoxR' not in str(e.value)
+    avm[(KIND_SIMPLE, 'Wolf_Beards')] = object()
+    check_beard_colors(plan, avm)
+
+
 def test_a_tone_with_no_tail_is_an_error(tmp_path):
     race = RaceConfig('R', 'FSF.esm', skin_tones=[0, 1], breeds=[BreedDef('red', 1, crowd_heads=['*'])],
                       crowd_manifests=[manifest_file(tmp_path, 'male', [('a', 0), ('b', 1)]),
@@ -358,10 +432,11 @@ def test_head_armors_hold_both_sexes_on_the_crowd_race(all_fox):
 def test_masters_and_new_ids(all_fox):
     output = all_fox[0]
     assert output.masters[:2] == ['Starfield.esm', 'FSF.esm']
-    new = [r for r in output.own.values() if r.form_id.value >> 24 == len(output.masters)]
-    ids = [int(r.form_id.value) & 0xFFFFFF for r in new]
+    from fsftools import formids
+    new = [r for r in output.own.values() if formids.is_own(int(r.form_id.value), output.plugin)]
+    ids = [formids.object_id(int(r.form_id.value), output.plugin) for r in new]
     assert min(ids) == 0x800 and max(ids) < 0x1000 and len(set(ids)) == len(ids)
-    assert output.own[(len(output.masters) << 24) | 0x800].editor_id == 'FSF_CrowdTest_M'
+    assert output.own[output.plugin.encode_form_id(None, 0x800)].editor_id == 'FSF_CrowdTest_M'
 
 
 def test_test_npcs_stay_crowd_race_and_are_always_foxes(all_fox):
