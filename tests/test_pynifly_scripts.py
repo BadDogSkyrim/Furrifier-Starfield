@@ -1207,6 +1207,90 @@ data = ["C:/Game/Data", "C:/Assets"]\nparts = { "Head" = "face" }\n'''
         assert TT.is_true('--out' in str(e), f"says what replaced it: {e}")
 
 
+def _layered_material(albedo, mask=None, layer0=True):
+    """A .mat document shaped like a body material: layer 0 -> material -> texture set, whose
+    slot 0 is the albedo; and a blender whose slot-0 texture is a mask. layer0=False leaves out
+    the root's link to layer 0."""
+    root = [{'Type': 'BSMaterial::LayerID', 'Index': 0, 'Data': {'ID': 'res:L0:0:0'}}] if layer0 else []
+    objs = [{'Parent': 'Base.mat', 'Components': root + [
+                {'Type': 'BSMaterial::BlenderID', 'Index': 0, 'Data': {'ID': 'res:B0:0:0'}}]},
+            {'ID': 'res:L0:0:0', 'Components': [
+                {'Type': 'BSMaterial::MaterialID', 'Index': 0, 'Data': {'ID': 'res:M0:0:0'}}]},
+            {'ID': 'res:M0:0:0', 'Components': [
+                {'Type': 'BSMaterial::TextureSetID', 'Index': 0, 'Data': {'ID': 'res:T0:0:0'}}]},
+            {'ID': 'res:T0:0:0', 'Components': [
+                {'Type': 'BSMaterial::MRTextureFile', 'Index': 0, 'Data': {'FileName': albedo}},
+                {'Type': 'BSMaterial::MRTextureFile', 'Index': 1, 'Data': {'FileName': 'N.dds'}}]}]
+    if mask:
+        objs.append({'ID': 'res:B0:0:0', 'Components': [
+            {'Type': 'BSMaterial::MRTextureFile', 'Index': 0, 'Data': {'FileName': mask}}]})
+    return {'Objects': objs}
+
+
+def TEST_SF_TINTBAKE_DRY_RUN_CHECKS():
+    """--dry-run finds every problem the bake would stop on, before anything is written.
+
+    The dry run used to stop after listing the variants, so a missing uv map and a bad tail
+    material only showed up once a real bake started (Bad Dog, 2026-11-30, the wolf crowd
+    heads). Here the pieces before the dry run are stood in for, so
+    the test sees exactly what the dry run checks."""
+    import tempfile
+    import numpy as np
+    import uv_transfer
+    B = _tintbake()
+    variant = {'name': 'V1', 'head': 'H.nif', 'stem': 'H', 'tone': 0, 'breed': None}
+    tail = {'addon': 'Tail_AA', 'nif': r'Actors\T\Tail.nif',
+            'body_tones': [[r'Textures\M_sk0.dds'], [r'Textures\F_sk0.dds']]}
+    stand_ins = {
+        'read_options': lambda r: B.Options([], {}, [], [], [], tail=r.get('_tail')),
+        'find_heads': lambda heads: ['H.nif'],
+        'group_heads': lambda heads: {'H': {'': 'H.nif'}},
+        'variant_space': lambda r, opts, heads, beards=None, log=print: [variant],
+        'check_head_weights': lambda r, nifs, log=print: None,
+        'head_info': lambda r, head: {},
+        'data_file': lambda r, *parts: 'C:/Data/' + '/'.join(parts),
+        'nif_material': lambda path: r'Materials\T\Tail.mat',
+        'load_material': lambda r, mat_rel, who: _layered_material(
+            r'Data\Textures\Fox_sk1.dds', 'Mask.dds', layer0=r['_tail_layer0']),
+    }
+    saved = {k: getattr(B, k) for k in stand_ins}
+    for k, f in stand_ins.items():
+        setattr(B, k, f)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            def recipe(**kw):
+                r = {'race': 'R', 'sex': 'male', 'heads': d, 'limit': 5, 'seed': 1,
+                     'uvmap': os.path.join(d, 'Head.uvmap.npz'), 'parts': {'Head': 'face'},
+                     '_tail': None, '_tail_layer0': True}
+                r.update(kw)
+                return r
+
+            def refused(r, *words):
+                try:
+                    B.bake(r, dry_run=True, log=lambda *a: None)
+                except B.RecipeError as e:
+                    for w in words:
+                        assert TT.is_true(w in str(e), f"the message says {w!r}: {e}")
+                    return
+                raise AssertionError(f"the dry run should refuse: {words}")
+
+            refused(recipe(), 'Head.uvmap.npz')
+            uv_transfer.write_map(os.path.join(d, 'Head.uvmap.npz'),
+                                  {'parts': np.array(['Head', 'LeftEye'])})
+            refused(recipe(), 'LeftEye')
+            ok = recipe(parts={'Head': 'face', 'LeftEye': 'eyes'})
+            assert TT.is_eq([v['name'] for v in B.bake(ok, dry_run=True, log=lambda *a: None)],
+                            ['V1'], "a sound recipe lists its variants")
+            refused(recipe(parts={'Head': 'face', 'LeftEye': 'eyes'}, _tail=tail,
+                           _tail_layer0=False), 'Tail.mat', 'layer 0')
+            ok['_tail'] = tail
+            assert TT.is_eq(len(B.bake(ok, dry_run=True, log=lambda *a: None)), 1,
+                            "a tail with an albedo passes, whatever texture it holds")
+    finally:
+        for k, f in saved.items():
+            setattr(B, k, f)
+
+
 def TEST_SF_TINTBAKE_TINT_PLUGIN():
     """sf_tintbake reads a race's tint groups from its own tint plugin, whichever player plugin is
     active.
@@ -1609,33 +1693,43 @@ def TEST_SF_TINTBAKE_RETARGET_NIF():
 
 
 @TT.requires_assets('SF')
-def TEST_SF_TINTBAKE_TAIL_TONES():
-    """A tail's tones come from the recipe's sex, whichever group its material's texture is in.
+def TEST_SF_TINTBAKE_TAIL_ALBEDO():
+    """A tail's colour texture is its material's albedo -- layer 0's texture set, slot 0 -- and
+    the tones to bake are the recipe sex's body tones, whatever texture the tail holds now.
 
-    The male fox tail's material holds a female body texture, and the male tones outnumber the
-    female ones."""
+    The bake used to look for the tail's texture among the race's body tones, which failed when
+    the wolf wore the fox's brush tail with its fox texture (Bad Dog, 2026-11-30). A body
+    material has a second slot-0 texture, a mask on its blender; that one is never the albedo."""
+    import json
     B = _tintbake()
-    male = [rf"Textures\M_sk{i}.dds" for i in range(13)]
+    male = [rf"Textures\M_sk{i}.dds" for i in range(8)]
     female = [rf"Textures\F_sk{i}.dds" for i in range(6)]
-    slot0 = [r"Data\textures\f_SK1.dds", r"Data\Textures\Hands_Mask.dds"]
 
-    old, group = B.tail_tones(slot0, [male, female], 'male', 'Tail.mat')
-    assert TT.is_eq(old, slot0[0], "the texture to replace is found in either group")
-    assert TT.is_eq(group, male, "male tones for a male tail")
-
-    old, group = B.tail_tones(slot0, [male, female], 'female', 'Tail.mat')
-    assert TT.is_eq(old, slot0[0], "the same texture for a female tail")
-    assert TT.is_eq(group, female, "female tones for a female tail")
-
-    old, group = B.tail_tones(slot0, [female], 'female', 'Tail.mat')
-    assert TT.is_eq(group, female, "one group serves both sexes")
-
+    doc = _layered_material(r"Data\Textures\Fox_sk1.dds", r"Data\Textures\Mask.dds")
+    assert TT.is_eq(B.albedo_texture(doc, 'Tail.mat'), r"Data\Textures\Fox_sk1.dds",
+                    "layer 0's slot 0, not the blender's mask")
+    assert TT.is_eq(B.tail_tones(doc, [male, female], 'male', 'Tail.mat'),
+                    (r"Data\Textures\Fox_sk1.dds", male),
+                    "a texture in no tone group is fine: the male tones replace it")
+    assert TT.is_eq(B.tail_tones(doc, [male, female], 'female', 'Tail.mat')[1], female,
+                    "female tones for a female tail")
+    assert TT.is_eq(B.tail_tones(doc, [female], 'male', 'Tail.mat')[1], female,
+                    "one group serves both sexes")
     try:
-        B.tail_tones([r"Data\Textures\Other.dds"], [male, female], 'male', 'Tail.mat')
+        B.albedo_texture(_layered_material("X.dds", layer0=False), 'Tail.mat')
     except B.RecipeError as e:
         assert TT.is_true('Tail.mat' in str(e), f"names the material: {e}")
     else:
-        assert TT.is_true(False, "a texture in no group is refused")
+        assert TT.is_true(False, "a material with no layer 0 is refused")
+
+    # Vanilla's female body material: its albedo is the sk3 colour, beside a mask on the blender.
+    body = os.path.join(TT.SF_ASSETS, 'materials', 'actors', 'human', 'naked_body', 'Female',
+                        'Naked_F_Body.mat')
+    with open(body, encoding='utf-8') as f:
+        doc = json.load(f)
+    assert TT.is_true(B.same_path(B.albedo_texture(doc, 'Naked_F_Body.mat'),
+                                  r"Data\Textures\Actors\Human\Naked_Body\NakedBodyF_sk3_color.dds"),
+                      "vanilla body: the skin colour, not the mask")
 
 
 def TEST_SF_TINTBAKE_MATERIAL():

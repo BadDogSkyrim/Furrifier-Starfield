@@ -1074,30 +1074,54 @@ def write_material(out, mat_game, doc):
         json.dump(doc, f, indent=2)
 
 
-def tail_tones(slot0, body_tones, sex, who):
+def albedo_texture(doc, who):
+    """A layered material's albedo: layer 0's material's texture set, slot 0.
+
+    A body material has another slot-0 texture, the mask on its blender, so "the slot-0
+    texture" is ambiguous; the layer chain isn't."""
+    objs = {o['ID']: o for o in doc['Objects'] if 'ID' in o}
+
+    def link(obj, kind, index=0):
+        for c in (obj or {}).get('Components', []):
+            if c.get('Type') == kind and c.get('Index') == index:
+                return objs.get(c['Data'].get('ID'))
+        return None
+
+    root = next((o for o in doc['Objects'] if 'ID' not in o), None)
+    tset = link(link(link(root, 'BSMaterial::LayerID'), 'BSMaterial::MaterialID'),
+                'BSMaterial::TextureSetID')
+    for c in (tset or {}).get('Components', []):
+        if c.get('Type') == 'BSMaterial::MRTextureFile' and c.get('Index') == 0:
+            return c['Data']['FileName']
+    raise RecipeError(f"{who}: no colour texture in layer 0 (layer -> material -> texture set)")
+
+
+def tail_tones(doc, body_tones, sex, who):
     """The texture a tail's material has now, and the body tones to replace it with.
 
-    The texture is whichever slot-0 texture is in any of the race's groups: the male fox tail's
-    material holds a female one. The tones are the recipe's sex's, so they number what its
-    heads do."""
-    for group in body_tones:
-        old = next((s for s in slot0 for g in group if same_path(s, 'Data\\' + g)), None)
-        if old:
-            return old, for_sex(body_tones, sex)
-    raise RecipeError(f"{who}: no colour texture is one of the race's body skin tones")
+    The texture is the material's albedo, whatever it is: a race can wear another race's tail
+    (the wolf wears the fox's brush tail, fox texture and all). The tones are the recipe's
+    sex's, so they number what its heads do."""
+    return albedo_texture(doc, who), for_sex(body_tones, sex)
 
 
-def bake_tails(r, tail, tones, log):
-    """One copy of the race's tail per skin tone in `tones`, its material switched to that tone's
-    body texture. Returns {tone: nif path under Meshes}."""
+def tail_source(r, tail):
+    """The tail's nif and material, and which of its textures each tone replaces: everything
+    bake_tails() needs from the data folders, found without writing anything."""
     nif = data_file(r, 'Meshes', tail['nif'])
     if nif is None:
         raise RecipeError(f"tail nif {tail['nif']} not found under the data folders")
     mat_rel = nif_material(nif)
     doc = load_material(r, mat_rel, nif)
-    slot0 = [c['Data']['FileName'] for o in doc['Objects'] for c in o.get('Components', [])
-             if c.get('Type') == 'BSMaterial::MRTextureFile' and c.get('Index') == 0]
-    old, group = tail_tones(slot0, tail['body_tones'], r['sex'], mat_rel)
+    old, group = tail_tones(doc, tail['body_tones'], r['sex'], mat_rel)
+    return {'nif': nif, 'mat_rel': mat_rel, 'doc': doc, 'old': old, 'group': group}
+
+
+def bake_tails(r, tail, tones, log, src=None):
+    """One copy of the race's tail per skin tone in `tones`, its material switched to that tone's
+    body texture. Returns {tone: nif path under Meshes}."""
+    src = src or tail_source(r, tail)
+    nif, mat_rel, doc, old, group = src['nif'], src['mat_rel'], src['doc'], src['old'], src['group']
     stem = os.path.splitext(os.path.basename(tail['nif']))[0]
     mat_stem = os.path.splitext(os.path.basename(mat_rel))[0]
     out = {}
@@ -1142,6 +1166,29 @@ def manifest_entry(v, nifs, mat_game, color_game):
     return entry
 
 
+def read_uvmap(r):
+    """The recipe's uv map, and every part in it given a role in [parts]."""
+    path = r['uvmap']
+    if not os.path.exists(path):
+        raise RecipeError(f"uv map {path} not found. uv_transfer.py writes it next to the .blend "
+                          f"it ran from, named after the joined mesh: copy it here or point "
+                          f"`uvmap` at it")
+    m = uv_transfer.read_map(path)
+    missing = [str(p) for p in m['parts'] if str(p) not in r['parts']]
+    if missing:
+        raise RecipeError(f"[parts] doesn't say what paints: {', '.join(missing)} "
+                          f"(the parts in {os.path.basename(path)})")
+    return m
+
+
+def preflight(r, opts, chosen):
+    """Everything the bake reads before it writes: the uv map, each head's material, the tail.
+    A dry run stops after this, so it finds what a bake would stop on."""
+    return {'uvmap': read_uvmap(r),
+            'infos': {v['head']: head_info(r, v['head']) for v in chosen},
+            'tail': tail_source(r, opts.tail) if opts.tail else None}
+
+
 def bake(r, force=False, dry_run=False, log=print):
     opts = read_options(r)
     heads = find_heads(r['heads'])
@@ -1158,17 +1205,15 @@ def bake(r, force=False, dry_run=False, log=print):
             + (f"; beards {', '.join(fitted) or 'none'}" if beards is not None else '')
             + (f"; breed {', '.join(breeds)}, tones {sorted({v['tone'] for v in mine})}" if breeds else ''))
     check_head_weights(r, heads, log)
+    ready = preflight(r, opts, chosen)
     if dry_run:
         for v in chosen:
             log(f"  {v['name']}")
         return chosen
 
-    m = uv_transfer.read_map(r['uvmap'])
+    m = ready['uvmap']
     roles = r['parts']
-    missing = [str(p) for p in m['parts'] if str(p) not in roles]
-    if missing:
-        raise RecipeError(f"[parts] doesn't say what paints: {', '.join(missing)}")
-    cache, infos, manifest, pngs = {}, {}, [], set()
+    cache, infos, manifest, pngs = {}, ready['infos'], [], set()
     baked = {}                           # base name -> its nifs: one bake serves every beard
     out = r['out']
     for v in chosen:
@@ -1220,7 +1265,7 @@ def bake(r, force=False, dry_run=False, log=print):
     if 'beards' in r and r['beards'].get('colors'):
         result['beard_colors'] = r['beards']['colors']
     if opts.tail:
-        nifs = bake_tails(r, opts.tail, {v['tone'] for v in chosen}, log)
+        nifs = bake_tails(r, opts.tail, {v['tone'] for v in chosen}, log, src=ready['tail'])
         result['tail'] = {'addon': opts.tail['addon'], 'nifs': {str(k): v for k, v in nifs.items()}}
     path = os.path.join(r['_dir'], r['_name'] + '.variants.json')     # not in the mod
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
