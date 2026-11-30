@@ -1119,19 +1119,24 @@ def tail_source(r, tail):
 
 def bake_tails(r, tail, tones, log, src=None):
     """One copy of the race's tail per skin tone in `tones`, its material switched to that tone's
-    body texture. Returns {tone: nif path under Meshes}."""
+    body texture. Returns {tone: nif path under Meshes}.
+
+    The race is in every name (Tail_FSFWolfRace_sk0.nif): races share tails, and each bakes its own
+    colours. Named by tail and tone alone, the wolf's bake of the fox's brush tail overwrote the
+    fox's tones 0-7 (2026-11-30)."""
     src = src or tail_source(r, tail)
     nif, mat_rel, doc, old, group = src['nif'], src['mat_rel'], src['doc'], src['old'], src['group']
     stem = os.path.splitext(os.path.basename(tail['nif']))[0]
     mat_stem = os.path.splitext(os.path.basename(mat_rel))[0]
+    race = r['race']
     out = {}
     for tone in sorted(tones):
         mat_game = os.path.join(os.path.dirname(mat_rel), 'Variants',
-                                f"{mat_stem}_sk{tone}.mat").replace(os.sep, '\\')
+                                f"{mat_stem}_{race}_sk{tone}.mat").replace(os.sep, '\\')
         write_material(r['out'], mat_game,
                        derive_material(doc, mat_game, 'Data\\' + group[tone], old=old))
         nif_rel = os.path.join(os.path.dirname(tail['nif']), 'Variants',
-                               f"{stem}_sk{tone}.nif").replace(os.sep, '\\')
+                               f"{stem}_{race}_sk{tone}.nif").replace(os.sep, '\\')
         dst = under(r['out'], 'Meshes', nif_rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         retarget_nif(nif, dst, mat_rel, mat_game)

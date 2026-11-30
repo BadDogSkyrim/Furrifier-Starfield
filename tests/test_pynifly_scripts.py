@@ -1227,6 +1227,42 @@ def _layered_material(albedo, mask=None, layer0=True):
     return {'Objects': objs}
 
 
+def TEST_SF_TINTBAKE_TAILS_ARE_PER_RACE():
+    """Two races sharing a tail bake it to different files. The wolf wears the fox's brush tail,
+    and its bake wrote CanineMaleTailBrush_sk0-7 over the fox's own: most fox crowd NPCs lost
+    their tail colours (Bad Dog, 2026-11-30). The race is in every baked tail's name."""
+    import tempfile
+    B = _tintbake()
+    written = {}
+    stand_ins = {
+        'write_material': lambda out, mat_game, doc: written.setdefault(mat_game.lower(), doc),
+        'derive_material': lambda doc, mat_game, texture, old=None: (mat_game, texture),
+        'retarget_nif': lambda nif, dst, old, new: None,
+    }
+    saved = {k: getattr(B, k) for k in stand_ins}
+    for k, f in stand_ins.items():
+        setattr(B, k, f)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            tail = {'nif': r'Actors\FSFCanine\Mesh\TAIL\CanineMaleTailBrush.nif'}
+            src = {'nif': 'src.nif', 'mat_rel': r'Materials\Actors\FSFCanine\Tail\BrushMaleTail.mat',
+                   'doc': {}, 'old': 'Data\\Textures\\Fox.dds',
+                   'group': {t: rf'Textures\T_sk{t}.dds' for t in range(3)}}
+            fox = B.bake_tails({'race': 'FSFFoxRace', 'out': d}, tail, [0, 1, 2], lambda *a: None, src)
+            wolf = B.bake_tails({'race': 'FSFWolfRace', 'out': d}, tail, [0, 1], lambda *a: None, src)
+    finally:
+        for k, f in saved.items():
+            setattr(B, k, f)
+    assert TT.is_true(not {v.lower() for v in fox.values()} & {v.lower() for v in wolf.values()},
+                      f"no tail nif is both races': {fox} {wolf}")
+    assert TT.is_eq(wolf[0], r'Actors\FSFCanine\Mesh\TAIL\Variants\CanineMaleTailBrush_FSFWolfRace_sk0.nif',
+                    "the race in the nif's name")
+    mats = sorted(written)
+    assert TT.is_eq(len(mats), 5, f"five materials, none shared: {mats}")
+    assert TT.is_true(all(('fsffoxrace' in m) != ('fsfwolfrace' in m) for m in mats),
+                      f"each material names its race: {mats}")
+
+
 def TEST_SF_TINTBAKE_DRY_RUN_CHECKS():
     """--dry-run finds every problem the bake would stop on, before anything is written.
 
