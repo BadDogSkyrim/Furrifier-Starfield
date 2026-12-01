@@ -12,6 +12,10 @@ PyNifly extension installed in Blender. esplib comes from pip.
   what it leaves out is rolled as before. `--show <EditorID>` prints the NPC's rolled look as a
   table to paste in and edit. Names are checked against the race, and every mistake is listed with
   the choices. Quest copies share a design. See `docs/Designing_NPCs.md`.
+- **Tint intensity runs 0.0-1.0,** like every other amount in the TOMLs, in both the race TOMLs'
+  `[[tint_layers]]` and the scheme's designs. 1.0 is the strongest the plugin stores (128);
+  vanilla's usual 64 is 0.5, which is still the default. A number on the old 1-128 scale is now an
+  error, so an `intensity = 64` needs changing to `0.5`.
 - **Furrified children get FaceGen.** With `--facegen`, a child crashed the bake; it now bakes
   from its race's default face.
 - **FormIDs are written the Starfield way.** A Starfield plugin numbers its masters by kind: full

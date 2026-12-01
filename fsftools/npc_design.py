@@ -7,6 +7,7 @@ import json
 import re
 import struct
 
+from fsftools.config import INTV_FULL
 from fsftools.race_data import PART_FACIAL_HAIR
 
 _BARE = re.compile(r'^[A-Za-z0-9_-]+$')
@@ -69,7 +70,7 @@ def show(change, races, pinned=False) -> str:
         if t is None:
             lines.append(f'{layer.slot} = "none"')
             continue
-        parts = [f'option = {_q(t.option)}', f'intensity = {t.intensity}']
+        parts = [f'option = {_q(t.option)}', f'intensity = {t.intensity / INTV_FULL!r}']   # n/128: exact
         if t.color_name:
             parts.append(f'color = {_q(t.color_name)}')
         lines.append(f'{layer.slot} = {{ {", ".join(parts)} }}')

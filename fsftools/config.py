@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 class TintDesign:
     """One tint slot of a designed NPC: an option key, or 'none' to leave the slot off."""
     option: str
-    intensity: Optional[int] = None     # None: the race layer's
+    intensity: Optional[int] = None     # INTV 0-128, from the TOML's 0.0-1.0; None: the race layer's
     color: Optional[str] = None         # a key in the slot's Modulation group; None: rolled
 
 
@@ -35,6 +35,17 @@ class NpcDesign:
         out = [k for k in DESIGN_KEYS if getattr(self, k) is not None]
         out += [f'tints.{slot}' for slot in self.tints] + [f'morphs.{key}' for key in self.morphs]
         return out
+
+
+INTV_FULL = 128        # the plugin's INTV at intensity 1.0; vanilla's commonest, 64, is 0.5
+
+
+def tint_intv(value) -> Optional[int]:
+    """A TOML tint intensity, 0.0-1.0, as the plugin's INTV (0-128). None when it's out of range
+    or not a number (the old 1-128 scale lands here)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 <= value <= 1.0:
+        return None
+    return round(value * INTV_FULL)
 
 
 DESIGN_KEYS = ('race', 'breed', 'phenotype', 'skin_tone', 'hair', 'facial_hair', 'hair_color',
@@ -71,8 +82,11 @@ def _design(edid: str, raw) -> NpcDesign:
             raise ValueError(f"[npcs.{edid}.tints] {slot}: unknown key {', '.join(sorted(unknown))}; "
                              f"the keys are option, intensity, color")
         intensity = value.get('intensity')
-        if intensity is not None and (not isinstance(intensity, int) or not 1 <= intensity <= 128):
-            raise ValueError(f"[npcs.{edid}.tints] {slot}: intensity must be 1-128")
+        if intensity is not None:
+            intv = tint_intv(intensity)
+            if intv is None:
+                raise ValueError(f"[npcs.{edid}.tints] {slot}: intensity = {intensity!r} must be 0.0-1.0")
+            intensity = intv
         d.tints[slot] = TintDesign(str(value['option']), intensity, value.get('color'))
     for key, value in raw.get('morphs', {}).items():
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0.0 <= value <= 1.0:
@@ -178,7 +192,7 @@ class TintLayerDef:
     slot: str                    # AVMD slot name (e.g. "Dermaesthetic")
     probability: float = 1.0    # 0.0-1.0, chance this layer is applied
     options: List[str] = field(default_factory=list)  # keys in the slot's Simple group
-    intensity: int = 64         # INTV, 1-128
+    intensity: int = 64         # INTV 0-128, from the TOML's 0.0-1.0 (default 0.5)
     colors: List[str] = field(default_factory=list)   # narrows the slot's Modulation group; empty = all
 
 
@@ -316,11 +330,16 @@ def _load_one_race(path: Path) -> RaceConfig:
 
     # Tint layers
     for entry in raw.get('tint_layers', []):
+        intv = tint_intv(entry.get('intensity', 0.5))
+        if intv is None:
+            cfg.problems.append(f"[[tint_layers]] {entry['slot']}: intensity = {entry['intensity']!r} "
+                                f"must be 0.0-1.0")
+            intv = 64
         cfg.tint_layers.append(TintLayerDef(
             slot=entry['slot'],
             probability=entry.get('probability', 1.0),
             options=entry.get('options', []),
-            intensity=entry.get('intensity', 64),
+            intensity=intv,
             colors=entry.get('colors', []),
         ))
 

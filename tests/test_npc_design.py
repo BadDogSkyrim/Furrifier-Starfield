@@ -36,7 +36,7 @@ eye_color = "Red"
 
 [npcs.Companion_SarahMorgan.tints]
 Dermaesthetic = "none"
-Complexion1 = { option = "Complexion04", intensity = 90 }
+Complexion1 = { option = "Complexion04", intensity = 0.7 }
 ComplexionMask1 = { option = "Complexion_Muzzle", color = "Freckles_Dark" }
 
 [npcs.Companion_SarahMorgan.morphs]
@@ -163,12 +163,27 @@ def test_a_designed_race_is_a_pin(tmp_path):
     ('[npcs.X]\nskin_tones = 3\n', 'skin_tones'),
     ('[npcs.X.tints]\nComplexion1 = { option = "a", strength = 3 }\n', 'strength'),
     ('[npcs.X.morphs]\nChin = 1.5\n', 'Chin'),
+    ('[npcs.X.tints]\nComplexion1 = { option = "a", intensity = 100 }\n', '0.0-1.0'),
 ])
 def test_scheme_mistakes_are_caught_when_read(tmp_path, bad, says):
     path = tmp_path / 's.toml'
     path.write_text(bad, encoding='utf-8')
     with pytest.raises(ValueError, match=says):
         load_scheme(path)
+
+
+def test_a_race_tint_intensity_is_0_to_1(tmp_path):
+    """The race TOML's tint intensity is 0.0-1.0 like the scheme's: 1.0 is the plugin's 128 and
+    unset is vanilla's 64. The old 1-128 scale is a problem, not a silent 100x tint."""
+    from fsftools.config import load_races
+    head = '[race]\neditorid = "R"\nplugin = "p.esm"\n'
+    layers = ('[[tint_layers]]\nslot = "A"\nintensity = 1.0\n'
+              '[[tint_layers]]\nslot = "B"\n'
+              '[[tint_layers]]\nslot = "C"\nintensity = 64\n')
+    (tmp_path / 'r.toml').write_text(head + layers, encoding='utf-8')
+    race = load_races(tmp_path)['R']
+    assert [t.intensity for t in race.tint_layers[:2]] == [128, 64]
+    assert any('intensity' in p and '0.0-1.0' in p for p in race.problems), race.problems
 
 
 # --- what a design writes ----------------------------------------------------------------------

@@ -279,7 +279,7 @@ def _plan_tints(change, appearance, signature, design=None, problems=None):
             if d.option not in entries:
                 problems.append(f"tints.{layer.slot}: no option {d.option}; it has {', '.join(sorted(entries))}")
                 continue
-            texture, name, intensity = entries[d.option][0], d.option, d.intensity or layer.intensity
+            texture, name, intensity = entries[d.option][0], d.option, (layer.intensity if d.intensity is None else d.intensity)
         colors = appearance.colors.get(layer.slot)
         if d is not None and d.color is not None:
             group = appearance.avm.get((KIND_MODULATION, layer.slot))
