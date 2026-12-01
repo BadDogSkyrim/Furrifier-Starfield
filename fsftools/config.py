@@ -130,6 +130,8 @@ class RaceConfig:
     editorid: str
     plugin: str
     crowd_race_editorid: Optional[str] = None
+    child_race_editorid: Optional[str] = None       # made by sf_child_race
+    child_skin_editorid: Optional[str] = None       # its skin, shared by the races that name it
     crowd_manifests: List[str] = field(default_factory=list)    # sf_tintbake's, one per sex
     tint_plugin: Optional[str] = None    # holds the race's tint groups; read, never a master
     skin_tones: List[int] = field(default_factory=lambda: [0])    # breeds may narrow this
@@ -200,6 +202,8 @@ def _load_one_race(path: Path) -> RaceConfig:
         editorid=r['editorid'],
         plugin=r['plugin'],
         crowd_race_editorid=r.get('crowd_race_editorid'),
+        child_race_editorid=r.get('child_race_editorid'),
+        child_skin_editorid=r.get('child_skin_editorid'),
         # Relative to this TOML, so a mod's data folder works wherever it's deployed.
         crowd_manifests=[str((Path(path).parent / m).resolve()) for m in r.get('crowd_manifests', [])],
         tint_plugin=r.get('tint_plugin'),

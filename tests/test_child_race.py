@@ -1,0 +1,303 @@
+"""sf_child_race: a child race per furry race, on the snapshot's FSF.esm and the tests' race TOMLs."""
+import struct
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from esplib import Plugin, SubRecord
+from esplib.utils import FormID
+
+from fsftools.child_race import (CHARGEN, ChildRaceError, add_child_races, load_vanilla,
+                                 specs_from_races)
+from fsftools.config import load_races
+
+from fsfdata import RACES, game_data  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / 'tests' / 'out' / 'child_race'
+ADULTS = {'FSFFoxRace': 'FSFFoxChildRace', 'FSFHyenaRace': 'FSFHyenaChildRace'}
+SKIN = 'FSFCanine_Skin_Child'
+
+
+def _u32(sub) -> int:
+    return struct.unpack('<I', bytes(sub.data)[:4])[0]
+
+
+def _u32s(sub) -> list:
+    d = bytes(sub.data)
+    return list(struct.unpack(f'<{len(d) // 4}I', d))
+
+
+def _subs(rec, sig) -> list:
+    return [bytes(s.data) for s in rec.get_subrecords(sig)]
+
+
+def _fid(rec) -> int:
+    return int(rec.form_id.value)
+
+
+def _rec(plugin, edid):
+    found = [r for r in plugin if r.editor_id == edid]
+    assert len(found) == 1, f"{edid}: {len(found)} records"
+    return found[0]
+
+
+def _names(plugin, vanilla, fids) -> set:
+    by = {_fid(r): r.editor_id for r in vanilla}
+    by.update({_fid(r): r.editor_id for r in plugin})
+    return {by.get(f, hex(f)) for f in fids}
+
+
+def _specs():
+    return specs_from_races(load_races(RACES).values())
+
+
+@pytest.fixture(scope='module')
+def vanilla():
+    return load_vanilla(game_data())
+
+
+@pytest.fixture(scope='module')
+def built(vanilla):
+    """FSF.esm before, after one run (saved and reloaded), and its report."""
+    before = Plugin.load(game_data() / 'FSF.esm')
+    fsf = Plugin.load(game_data() / 'FSF.esm')
+    report = add_child_races(fsf, vanilla, _specs())
+    OUT.mkdir(parents=True, exist_ok=True)
+    fsf.save(OUT / 'FSF.esm')
+    return before, Plugin.load(OUT / 'FSF.esm'), report
+
+
+def test_the_race_tomls_name_the_child_races():
+    assert {(s.adult, s.child, s.skin) for s in _specs()} == \
+        {(a, c, SKIN) for a, c in ADULTS.items()}
+
+
+def test_a_child_race_without_a_skin_is_an_error():
+    races = list(load_races(RACES).values())
+    races[0].child_skin_editorid = None
+    with pytest.raises(ChildRaceError, match='child_skin_editorid'):
+        specs_from_races(races)
+
+
+def test_looks_come_from_the_adult(built):
+    _, fsf, _ = built
+    for adult, child in ADULTS.items():
+        a, c = _rec(fsf, adult), _rec(fsf, child)
+        for sig in ('FULL', 'SNAM', 'DESC', 'ANAM', 'NAM5', 'HEAD', 'INDX', 'BSTT', 'HSTT', 'FCTP',
+                    'FSTT', 'MTNM', 'NAME', 'BO64', 'SRAC'):
+            assert _subs(c, sig) == _subs(a, sig), f"{child} {sig}"
+
+
+def test_a_child_race_has_no_chargen(built):
+    _, fsf, _ = built
+    for adult, child in ADULTS.items():
+        assert {s.signature for s in _rec(fsf, adult).subrecords} & {'MPGN', 'FMRI', 'RPRM'}
+        assert not {s.signature for s in _rec(fsf, child).subrecords} & CHARGEN
+
+
+def test_behaviour_comes_from_childrace(built, vanilla):
+    _, fsf, _ = built
+    vc = vanilla.get_record_by_editor_id('ChildRace')
+    for adult, child in ADULTS.items():
+        c = _rec(fsf, child)
+        for sig in ('DAT2', 'VTCK', 'GNAM', 'ATKD', 'ATKE', 'ATKS'):
+            assert _subs(c, sig) == _subs(vc, sig), f"{child} {sig}"
+        assert struct.unpack_from('<2f', bytes(c.get_subrecord('DAT2').data)) == \
+            pytest.approx((0.86, 0.86))
+        assert _names(fsf, vanilla, [_u32(s) for s in c.get_subrecords('SPLO')]) == \
+            _names(fsf, vanilla, [_u32(s) for s in vc.get_subrecords('SPLO')])
+        prps = lambda r: {bytes(r.get_subrecord('PRPS').data)[i:i + 12]                # noqa: E731
+                          for i in range(0, len(r.get_subrecord('PRPS').data), 12)}
+        assert prps(c) == prps(vc)
+
+
+def test_keywords_are_childraces_changes_on_the_adults_own(built):
+    _, fsf, _ = built
+    keywords = Plugin.load(game_data() / 'Starfield.esm', only_signatures={'KYWD'})
+    for adult, child in ADULTS.items():
+        kws = _names(fsf, keywords, _u32s(_rec(fsf, child).get_subrecord('KWDA')))
+        assert kws == {'ActorTypeHuman', 'ActorTypeChild', 'ScaleCustomCharController',
+                       'ActorSocialImmune', 'ENV_AFFL_NoScanDescriptions',
+                       'RaceAllowShowSpacesuit'}    # the last is the adult's own
+        assert _u32(_rec(fsf, child).get_subrecord('KSIZ')) == len(kws)
+
+
+def test_armor_race_is_childrace(built, vanilla):
+    _, fsf, _ = built
+    for child in ADULTS.values():
+        assert _names(fsf, vanilla, [_u32(_rec(fsf, child).get_subrecord('RNAM'))]) == {'ChildRace'}
+
+
+def test_the_child_skin_is_the_jumpsuit_and_the_adults_other_pieces(built, vanilla):
+    _, fsf, _ = built
+    skin = _rec(fsf, SKIN)
+    pieces = [_u32(s) for s in skin.get_subrecords('MODL')]
+    assert _names(fsf, vanilla, pieces) == {
+        'AA_Clothes_Akila_Child_Jumpsuit_01_NOTPLAYABLE',
+        'FSFCanine_AA_Naked_Hands', 'FSFCanine_AA_Naked_Tail', 'FSFHyena_AA_Naked_Tail'}
+    assert len(pieces) == 4
+    assert _names(fsf, vanilla, [_u32(skin.get_subrecord('RNAM'))]) == {'ChildRace'}
+    for child in ADULTS.values():
+        assert _u32(_rec(fsf, child).get_subrecord('WNAM')) == _fid(skin)
+
+
+def test_a_skin_piece_fits_the_children_whose_adult_skin_holds_it(built, vanilla):
+    _, fsf, _ = built
+
+    def races(edid):
+        a = _rec(fsf, edid)
+        return _names(fsf, vanilla, [_u32(s) for s in a.subrecords if s.signature in ('RNAM', 'MODL')])
+    assert {'FSFFoxChildRace', 'FSFHyenaChildRace'} <= races('FSFCanine_AA_Naked_Hands')
+    assert 'FSFFoxChildRace' in races('FSFCanine_AA_Naked_Tail')
+    assert 'FSFHyenaChildRace' not in races('FSFCanine_AA_Naked_Tail')
+    assert 'FSFHyenaChildRace' in races('FSFHyena_AA_Naked_Tail')
+    assert 'FSFFoxChildRace' not in races('FSFHyena_AA_Naked_Tail')
+
+
+def test_every_armor_addon_and_list_naming_an_adult_names_its_child(built):
+    before, fsf, _ = built
+    adult_fids = {_fid(_rec(before, a)): c for a, c in ADULTS.items()}
+    child_fid = {c: _fid(_rec(fsf, c)) for c in ADULTS.values()}
+    expected, found = set(), set()
+    for rec in before:
+        if rec.signature not in ('ARMA', 'FLST'):
+            continue
+        sigs = ('RNAM', 'MODL') if rec.signature == 'ARMA' else ('LNAM',)
+        for s in rec.subrecords:
+            if s.signature in sigs and len(s.data) == 4 and _u32(s) in adult_fids:
+                expected.add((rec.editor_id, adult_fids[_u32(s)]))
+    for rec in fsf:
+        if rec.signature not in ('ARMA', 'FLST'):
+            continue
+        for s in rec.subrecords:
+            if s.signature in ('RNAM', 'MODL', 'LNAM') and len(s.data) == 4:
+                for c, f in child_fid.items():
+                    if _u32(s) == f:
+                        found.add((rec.editor_id, c))
+    # In the snapshot every skin piece names its adults; live, the wolf reaches the fox's tail
+    # through HumanRace and gets its child there by skin (the skin-piece test).
+    assert found == expected
+
+
+def test_a_facial_hair_only_list_gets_no_child(vanilla):
+    fsf = Plugin.load(game_data() / 'FSF.esm')
+    fox = _rec(fsf, 'FSFFoxRace')
+    beards = _rec(fsf, 'HeadPartsFSFCanineRace').copy()
+    beards.form_id = FormID(fsf.encode_form_id(None, 0xF00))
+    beards.get_subrecord('EDID').data = b'TestBeardRaces\0'
+    beards.subrecords[:] = [s for s in beards.subrecords if s.signature != 'LNAM'] + \
+        [SubRecord('LNAM', struct.pack('<I', _fid(fox)))]
+    fsf.add_record(beards)
+    hdpt = next(r for r in fsf if r.signature == 'HDPT' and r.get_subrecord('PNAM') is not None
+                and r.get_subrecord('RNAM') is not None).copy()
+    hdpt.form_id = FormID(fsf.encode_form_id(None, 0xF01))
+    hdpt.get_subrecord('EDID').data = b'TestBeard\0'
+    hdpt.get_subrecord('PNAM').data = struct.pack('<I', 4)
+    hdpt.get_subrecord('RNAM').data = struct.pack('<I', _fid(beards))
+    fsf.add_record(hdpt)
+    report = add_child_races(fsf, vanilla, _specs())
+    assert 'TestBeardRaces' not in report['added']
+    assert 'HeadPartsFSFCanineRace' in report['added']
+
+
+def test_running_again_changes_nothing(built, vanilla):
+    _, fsf, report = built
+    again = Plugin.load(OUT / 'FSF.esm')
+    second = add_child_races(again, vanilla, _specs())
+    assert second['made'] == [] and second['added'] == {}
+    assert second['children'] == report['children'] and second['skins'] == report['skins']
+    again.save(OUT / 'FSF_again.esm')
+    assert (OUT / 'FSF_again.esm').read_bytes() == (OUT / 'FSF.esm').read_bytes()
+
+
+def test_new_records_are_own_and_new(built):
+    before, fsf, report = built
+    old = {_fid(r) for r in before}
+    assert sorted(report['made']) == sorted([SKIN, *ADULTS.values()])
+    for edid in report['made']:
+        f = _fid(_rec(fsf, edid))
+        assert f >> 24 == fsf.own_file_index() and f not in old
+
+
+# --- sf_racecheck: the child-race rule and the shared skin ------------------------------------
+
+def _racecheck(plugin_path, tmp_path):
+    """sf_racecheck's PluginSet over the test view, with `plugin_path` as FSF.esm."""
+    import shutil
+
+    import sf_racecheck
+    from fsftools.overlay import merged_view
+    over = tmp_path / 'over'
+    over.mkdir()
+    shutil.copy(plugin_path, over / 'FSF.esm')
+    view = merged_view(game_data(), over, replaces=[], hide=[], where=tmp_path / 'view')
+    data = [str(view)]
+    rep = sf_racecheck.Report()
+    order = sf_racecheck.load_order_names(data, plugin=str(view / 'FSF.esm'))
+    plugins = sf_racecheck.load_plugins(rep, data, order)
+    return sf_racecheck, rep, plugins, sf_racecheck.official_plugins(order), data
+
+
+def _said(rep, level, area):
+    return [f[2] for f in rep.findings if f[0] == level and f[1] == area]
+
+
+def test_a_child_race_must_be_named_for_its_adult():
+    races = list(load_races(RACES).values())
+    races[0].child_race_editorid = 'FSFKitRace'
+    with pytest.raises(ChildRaceError, match='must be named'):
+        specs_from_races(races)
+
+
+def test_racecheck_pairs_each_child_with_its_adult_by_name(built, tmp_path):
+    rc, rep, plugins, official, _ = _racecheck(OUT / 'FSF.esm', tmp_path)
+    for adult, child in ADULTS.items():
+        for race in (adult, child):
+            pair = rc.child_pair(rep, rc.find_race(plugins, race), plugins)
+            assert (pair[0].editor_id, pair[1].editor_id) == (adult, child)
+            rc.check_child_races(rep, rc.find_race(plugins, race), plugins, official)
+    assert _said(rep, rc.FAIL, 'child') == []
+    assert len(_said(rep, rc.OK, 'child')) == 4
+
+
+def test_racecheck_reports_a_record_naming_the_adult_but_not_the_child(built, tmp_path, vanilla):
+    fsf = Plugin.load(OUT / 'FSF.esm')
+    fox_child = _fid(_rec(fsf, 'FSFFoxChildRace'))
+    arma = _rec(fsf, 'FSF_AA_Clothes_Vladimir_Skin')
+    arma.subrecords[:] = [s for s in arma.subrecords
+                          if not (s.signature == 'MODL' and _u32(s) == fox_child)]
+    # A list only a beard uses names the fox and not its child: that's right.
+    beards = _rec(fsf, 'HeadPartsFSFCanineRace').copy()
+    beards.form_id = FormID(fsf.encode_form_id(None, fsf.header.next_object_id))
+    beards.get_subrecord('EDID').data = b'TestBeardRaces\0'
+    beards.subrecords[:] = [s for s in beards.subrecords if s.signature != 'LNAM'] + \
+        [SubRecord('LNAM', struct.pack('<I', _fid(_rec(fsf, 'FSFFoxRace'))))]
+    fsf.add_record(beards)
+    hdpt = next(r for r in fsf if r.signature == 'HDPT' and r.get_subrecord('PNAM') is not None
+                and r.get_subrecord('RNAM') is not None).copy()
+    hdpt.form_id = FormID(fsf.encode_form_id(None, fsf.header.next_object_id + 1))
+    hdpt.get_subrecord('EDID').data = b'TestBeard\0'
+    hdpt.get_subrecord('PNAM').data = struct.pack('<I', 4)
+    hdpt.get_subrecord('RNAM').data = struct.pack('<I', _fid(beards))
+    fsf.add_record(hdpt)
+    fsf.header.next_object_id += 2
+    fsf.save(tmp_path / 'FSF.esm')
+    rc, rep, plugins, official, _ = _racecheck(tmp_path / 'FSF.esm', tmp_path)
+    rc.check_child_races(rep, rc.find_race(plugins, 'FSFFoxRace'), plugins, official)
+    fails = [f for f in rep.findings if f[0] == rc.FAIL and f[1] == 'child']
+    assert len(fails) == 1 and 'FSFFoxChildRace' in fails[0][2]
+    assert [d for d in fails[0][3] if d.startswith(('ARMA', 'FLST'))] == \
+        ['ARMA FSF_AA_Clothes_Vladimir_Skin']
+
+
+def test_racecheck_takes_a_shared_skin_piece_for_another_child(built, tmp_path):
+    rc, rep, plugins, _, data = _racecheck(OUT / 'FSF.esm', tmp_path)
+    rc.check_body(rep, data, rc.find_race(plugins, 'FSFFoxChildRace'), plugins, None, None)
+    assert _said(rep, rc.FAIL, 'body') == []
+    assert any('FSFHyena_AA_Naked_Tail: a piece for FSFHyenaChildRace' in m
+               for m in _said(rep, rc.OK, 'body'))
+    assert not [m for m in _said(rep, rc.WARN, 'body') if 'Armor Race' in m]

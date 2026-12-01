@@ -549,6 +549,9 @@ def TEST_SF_RACECHECK_CROWD_RACE():
         def resolve_form_id(self, fid, plugin):
             return None
 
+        def __iter__(self):                 # no plugins: no other race shares the skin
+            return iter(())
+
     plugins = Plugins()
     assert TT.is_true(R.is_crowd_race(crowd, plugins), "HumanCrowdRace is a crowd race")
     assert TT.is_true(R.is_crowd_race(fox_crowd, plugins), "Armor Race HumanCrowdRace: crowd")

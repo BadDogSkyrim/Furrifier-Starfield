@@ -1281,6 +1281,10 @@ def check_body(rep, data, race, plugins, nif_reader, own_root, sexes=SEXES, crow
                  "Vanilla skin carries a body addon and a hands addon; hands are a "
                  "separate biped slot and will be missing without their own.")
 
+    sharing = skin_sharers(race, armo, plugins)
+    if sharing:
+        rep.info('body', f"{armo.editor_id} is shared with "
+                         f"{', '.join(sorted(r.editor_id for r in sharing))}")
     for sr in addons:
         arma = plugins.resolve_form_id(sr.get_form_id(), armo.plugin)
         if arma is None:
@@ -1288,7 +1292,13 @@ def check_body(rep, data, race, plugins, nif_reader, own_root, sexes=SEXES, crow
                      f"{armo.editor_id}: armor addon {sr.get_form_id()} not found")
             continue
         check_body_addon(rep, data, race, arma, armor_race, plugins, nif_reader, own_root,
-                         sexes)
+                         sexes, sharing)
+
+
+def skin_sharers(race, armo, plugins):
+    """The other races whose skin (WNAM) is `armo`: the child races share one."""
+    return [r for r in winning_records(plugins, 'RACE')
+            if r is not race and plugins.resolve_reference(r, 'WNAM') is armo]
 
 
 # The skin-tone swap picks its texture by the addon's record flag: Is Skin gets the race's body
@@ -1311,8 +1321,17 @@ def check_skin_flag_slot(rep, who, flags, bo64):
 
 
 def check_body_addon(rep, data, race, arma, armor_race, plugins, nif_reader, own_root,
-                     sexes=SEXES):
-    """One ARMA: does this race actually get it, and are its models and morphs sound?"""
+                     sexes=SEXES, sharing=()):
+    """One ARMA: does this race actually get it, and are its models and morphs sound?
+    `sharing`: other races with the same skin. A piece of theirs this race doesn't fit is
+    fine (each child race wears its own tail from the shared child skin)."""
+    usable = arma_races(arma, plugins)
+    theirs = [r for r in sharing if r in usable]
+    if race not in usable and theirs and (armor_race is None or armor_race not in usable):
+        rep.ok('body', f"{arma.editor_id}: a piece for "
+                       f"{', '.join(sorted(r.editor_id for r in theirs))}, which shares this "
+                       f"skin; not this race's")
+        return
     who = arma.editor_id or str(arma.form_id)
     flags = int(arma.flags)
     role = ('body' if flags & ARMA_IS_SKIN else
@@ -1326,7 +1345,6 @@ def check_body_addon(rep, data, race, arma, armor_race, plugins, nif_reader, own
         rep.warn('body', f"{who}: addon has the 'No Model' flag set",
                  "Its models are ignored, so this part of the body renders nothing.")
 
-    usable = arma_races(arma, plugins)
     fits = ', '.join(sorted(r.editor_id or str(r.form_id) for r in usable)) or '(none)'
     if race not in usable and armor_race is not None and armor_race in usable:
         # Enough on its own: HumanCorpseRace's skin names only its Armor Race, and a fox crowd
@@ -1341,6 +1359,11 @@ def check_body_addon(rep, data, race, arma, armor_race, plugins, nif_reader, own
                   f"add {race.editor_id} to its Race or Additional Races.",
                   "An addon the race does not match is skipped without a word -- that "
                   "slot of the body is simply invisible."])
+    elif armor_race is not None and armor_race not in usable and sharing:
+        # A shared skin can't name the Armor Race: every race sharing it would then fit every
+        # piece, tails included. Naming the race alone works (MannequinRace's skin).
+        rep.ok('body', f"{who}: race is in the addon's race list (a shared skin, so not its "
+                       f"Armor Race {armor_race.editor_id})")
     elif armor_race is not None and armor_race not in usable:
         rep.warn('body', f"{who}: the race's Armor Race {armor_race.editor_id} is not in "
                          f"the addon's race list",
@@ -2188,6 +2211,92 @@ def check_race_misc(rep, race):
                  "It will have no animation graph.")
 
 
+CHILD_RACE = 'ChildRace'
+FACIAL_HAIR = 4                     # HDPT PNAM type
+
+
+def is_child_race(race, plugins):
+    """ChildRace, or a race with it as its Armor Race (sf_child_race makes these)."""
+    if race.editor_id == CHILD_RACE:
+        return True
+    armor_race = plugins.resolve_reference(race, 'RNAM')
+    return armor_race is not None and armor_race.editor_id == CHILD_RACE
+
+
+def child_race_name(adult_edid):
+    """The child race's EditorID by the naming convention: FSFFoxRace -> FSFFoxChildRace."""
+    return adult_edid[:-len('Race')] + 'ChildRace' if adult_edid.endswith('Race') else None
+
+
+def adult_race_name(child_edid):
+    """The adult race's EditorID by the naming convention: FSFFoxChildRace -> FSFFoxRace."""
+    return child_edid[:-len('ChildRace')] + 'Race' if child_edid.endswith('ChildRace') else None
+
+
+def child_pair(rep, race, plugins):
+    """(adult, child) for `race`, paired by EditorID (<X>Race and <X>ChildRace), or None.
+    A name that breaks the convention, or a "child" that isn't one, is reported."""
+    if is_child_race(race, plugins):
+        name = adult_race_name(race.editor_id)
+        adult = find_race(plugins, name) if name else None
+        if adult is None:
+            rep.fail('child', f"Child race, but there's no adult race "
+                              f"{name or '(the name must end in ChildRace)'}",
+                     "A child race is named for its adult: FSFFoxRace -> FSFFoxChildRace.")
+            return None
+        return adult, race
+    name = child_race_name(race.editor_id)
+    child = find_race(plugins, name) if name else None
+    if child is None:
+        rep.info('child', f"No child race ({name or 'the race name must end in Race'})")
+        return None
+    if not is_child_race(child, plugins):
+        rep.fail('child', f"{name} is named as this race's child, but its Armor Race isn't "
+                          f"ChildRace", "Rerun sf_child_race.")
+        return None
+    return race, child
+
+
+def facial_hair_lists(plugins):
+    """Form lists only facial-hair head parts use as their valid races: no child there."""
+    kinds = {}
+    for hdpt in winning_records(plugins, 'HDPT'):
+        lst = plugins.resolve_reference(hdpt, 'RNAM')
+        if lst is not None:
+            pnam = hdpt.get_subrecord('PNAM')
+            kinds.setdefault(id(lst), set()).add(pnam.get_uint32() if pnam is not None else None)
+    return {k for k, v in kinds.items() if v == {FACIAL_HAIR}}
+
+
+def check_child_races(rep, race, plugins, official):
+    """Wherever a mod names an adult race, it names the adult's child race too: armor addons
+    and form lists. A list only facial-hair head parts use is left out."""
+    pair = child_pair(rep, race, plugins)
+    if pair is None:
+        return
+    beards = facial_hair_lists(plugins)
+    for adult, child in [pair]:
+        missing = []
+        for rec in winning_records(plugins, 'ARMA'):
+            if plugin_name(rec) not in official:
+                named = arma_races(rec, plugins)
+                if adult in named and child not in named:
+                    missing.append(f"ARMA {rec.editor_id}")
+        for rec in winning_records(plugins, 'FLST'):
+            if plugin_name(rec) not in official and id(rec) not in beards:
+                named = [plugins.resolve_form_id(s.get_form_id(), rec.plugin)
+                         for s in rec.get_subrecords('LNAM')]
+                if adult in named and child not in named:
+                    missing.append(f"FLST {rec.editor_id}")
+        if missing:
+            rep.fail('child', f"{len(missing)} record(s) name {adult.editor_id} but not its "
+                              f"child race {child.editor_id}",
+                     missing + ["Rerun sf_child_race: it adds the child race wherever the "
+                                "adult is named."])
+        else:
+            rep.ok('child', f"Everything naming {adult.editor_id} names {child.editor_id} too")
+
+
 # Starfield.esm's condition ActorShouldShowSpacesuit lets an actor show a spacesuit only if its
 # race is one of these, or carries the keyword. The Armor Race doesn't count.
 SPACESUIT_RACES = {'HumanRace', 'HumanCorpseRace', 'ChildRace'}
@@ -2523,6 +2632,8 @@ def run(args, out):
 
     check_race_misc(rep, race)
     check_spacesuit(rep, race, plugins, crowd)
+    if not crowd:
+        check_child_races(rep, race, plugins, official)
     if crowd:
         rep.info('race', f"crowd race (Armor Race {CROWD_RACE}): head, eyes and arms come from "
                          f"the head armor, so the head part, tint, skin tone and face texture "

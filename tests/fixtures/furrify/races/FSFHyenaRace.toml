@@ -7,6 +7,9 @@
 editorid = "FSFHyenaRace"
 plugin = "FSF.esm"
 crowd_race_editorid = "FSFHyenaCrowdRace"
+# sf_child_race makes this child race and its skin (shared by the races that name it)
+child_race_editorid = "FSFHyenaChildRace"
+child_skin_editorid = "FSFCanine_Skin_Child"
 # sf_tintbake's manifests, one per sex: the crowd heads
 crowd_manifests = [
     "../../crowd/hyena/CrowdHead_hyena_male.variants.json",
