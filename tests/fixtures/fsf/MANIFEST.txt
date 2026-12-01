@@ -1,5 +1,5 @@
 Snapshot taken 2026-11-22 15:36 by tests/make_snapshot.py
-249 files, 274.6 MB
+250 files, 274.6 MB
 
 FSF	FSF.esm
 FSFPlayer_Fox	FSFPlayer_FOX.esm
@@ -183,6 +183,7 @@ FSF	Textures\actors\FSFFox\faces\chargen\female_fox_md2_rough.dds
 FSF	Textures\Actors\FSFFox\faces\chargen\female_fox_sk1_color.dds
 FSF	Textures\Actors\FSFFox\faces\chargen\female_fox_sk2_color.dds
 FSF	Textures\Actors\FSFFox\faces\chargen\female_fox_sk3_color.dds
+FSF	Textures\Actors\FSFFox\faces\chargen\female_fox_sk9_color.dds
 FSF	Textures\actors\FSFFox\faces\chargen\male_default_ao.dds
 FSF	Textures\actors\FSFFox\faces\chargen\male_default_normal.dds
 FSF	Textures\actors\FSFFox\faces\chargen\male_default_rough.dds

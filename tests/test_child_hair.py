@@ -238,3 +238,36 @@ def test_furry_children_cannot_be_incapacitated(furrified):
     assert grown == 3
     full = perk.get_subrecord('FULL')
     assert len(full.data) > 4 and bytes(full.data).endswith(b'\0'), 'delocalized: the output has no strings'
+
+
+@pytest.fixture(scope='module')
+def faces(fitted, tmp_path_factory):
+    """The two children alone, with --facegen."""
+    data, races, _, _ = fitted
+    out = tmp_path_factory.mktemp('childfaces')
+    cmd = [sys.executable, str(ROOT / 'sf_furrify.py'), '--data', str(data), '--plugin', 'FSF.esm',
+           '--out', str(out / 'FSFNPC.esm'), '--scheme', str(SCHEME), '--builtin', str(BUILTIN),
+           '--races', str(races), '--assets', tt.SF_ASSETS, '--facegen',
+           *[x for e in KIDS for x in ('--only', e)]]
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return data, out, proc.stdout
+
+
+def test_children_get_a_facegen_face(faces):
+    """A child has no phenotype; it bakes from its race's <sex>_default face, not skipped."""
+    from esplib import Plugin
+
+    from fsftools import formids
+    data, out, log = faces
+    assert 'not baked' not in log, log
+    Plugin._load_string_tables = lambda self: None
+    vanilla = Plugin.load(str(data / 'Starfield.esm'), only_signatures={'NPC_'})
+    for kid in KIDS:
+        rec = vanilla.get_record_by_editor_id(kid)
+        ident = f'{formids.object_id(int(rec.form_id.value), vanilla):08X}'
+        nif = out / 'Meshes' / 'Actors' / 'Character' / 'FaceGenData' / 'FaceGeom' / 'Starfield.esm' / f'{ident}.NIF'
+        tex = out / 'Textures' / 'Actors' / 'Character' / 'FaceCustomization' / 'Starfield.esm'
+        assert nif.exists(), (kid, nif)
+        for suffix in ('Color', 'Normal', 'ao', 'rough'):
+            assert (tex / f'{ident}_{suffix}.dds').exists(), (kid, suffix)

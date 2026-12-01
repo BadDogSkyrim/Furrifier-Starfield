@@ -565,7 +565,8 @@ class FaceMaps:
                 keyed.setdefault(region, {})
                 keyed[region][who] = keyed[region].get(who, 0.0) + value
         shape = self.masks['null'].shape
-        out = {phenotype: self.masks['null'].astype(np.float32).copy(), default: np.zeros(shape, np.float32)}
+        out = {default: np.zeros(shape, np.float32)}
+        out[phenotype] = out.get(phenotype, 0) + self.masks['null'].astype(np.float32)
         for region in self.regions:
             mask = self.masks[region].astype(np.float32)
             rows = keyed.get(region, {})
@@ -728,18 +729,23 @@ def bake_all(changes, appearances, plugins, data_dir, out_dir, log=print,
     face_maps: Dict[str, FaceMaps] = {}
     shared: Dict[str, Path] = {}
     normals: List[Tuple[Path, np.ndarray]] = []
+    # A child race wears its adult race's face: same FSTT, FCTP and face regions.
+    by_child = {a.cfg.child_race_editorid: a for a in appearances.values() if a.cfg.child_race_editorid}
     from fsftools.progress import Progress
     with tempfile.TemporaryDirectory() as td, Progress('FaceGen', len(changes)) as bar:
         work = Path(td)
         for change in changes:
             bar.update(1, change.npc_editorid)
-            appearance = appearances[change.new_race_edid]
+            appearance = appearances.get(change.new_race_edid) or by_child[change.new_race_edid]
             race = appearance.race
-            tones = tones_by_race.setdefault(change.new_race_edid, _face_tones(race, appearance.avm))
+            tones = tones_by_race.setdefault(appearance.cfg.editorid, _face_tones(race, appearance.avm))
             who = change.npc_editorid
-            base_list = tones.get(change.phenotype)
+            default = ('female' if change.sex == 'FEMALE' else 'male') + '_default'
+            # A child has no phenotype: its face is the sex's default all over.
+            phenotype = change.phenotype or default
+            base_list = tones.get(phenotype)
             if base_list is None:
-                missing.setdefault(change.phenotype, []).append(who)
+                missing.setdefault(phenotype, []).append(who)
                 continue
             if change.new_ston >= len(base_list):
                 problems.append(f"{who}: skin tone {change.new_ston} is past the {len(base_list)} of {change.phenotype}")
@@ -780,12 +786,11 @@ def bake_all(changes, appearances, plugins, data_dir, out_dir, log=print,
 
             tex = out_dir / 'Textures' / 'Actors' / 'Character' / 'FaceCustomization' / home
             tex.mkdir(parents=True, exist_ok=True)
-            maps = face_maps.get(change.new_race_edid)
+            maps = face_maps.get(appearance.cfg.editorid)
             if maps is None:
                 fctp = next((_text(s) for s in race.subrecords if s.signature == 'FCTP'), DEFAULT_FCTP)
-                maps = face_maps[change.new_race_edid] = FaceMaps(data_dir, fctp, appearance.regions, work)
-            default = ('female' if change.sex == 'FEMALE' else 'male') + '_default'
-            region = maps.region_weights(change.phenotype, default, change.morph_groups)
+                maps = face_maps[appearance.cfg.editorid] = FaceMaps(data_dir, fctp, appearance.regions, work)
+            region = maps.region_weights(phenotype, default, change.morph_groups)
             bases = {}
             for who, weight in region.items():
                 listed = tones.get(who) or base_list
