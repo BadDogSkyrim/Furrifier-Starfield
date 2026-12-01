@@ -12,9 +12,13 @@ class RaceAssigner:
     Families share a race. Pinned NPCs override the probability system.
     """
 
-    def __init__(self, scheme: SchemeConfig, races: Dict[str, RaceConfig]):
+    def __init__(self, scheme: SchemeConfig, races: Dict[str, RaceConfig], kin=None):
         self.scheme = scheme
         self.races = races
+        self.kin = kin              # fsftools.kinship.Kinship: surname families, copies, parents
+        self.why: Dict[str, str] = {}       # EditorID -> where its race came from, for the log
+        self.split: Dict[str, Dict[str, str]] = {}  # group -> its pins, when they disagree
+        self._done: Dict[str, Optional[Tuple[str, Optional[str]]]] = {}
 
         # Build family reverse-lookup: npc_editorid -> family lead editorid
         # Families share race + breed but keep their own appearance signature.
@@ -48,26 +52,49 @@ class RaceAssigner:
     def appearance_signature_for(self, npc_editorid: str) -> str:
         """The identity used for appearance choices (tone, headparts, tints).
 
-        Aliases share appearance. Families do NOT (each member looks different).
+        Aliases share appearance, and so do quest copies (kinship). Families do NOT (each member
+        looks different).
         """
         if npc_editorid in self._alias_lead:
             return self._alias_lead[npc_editorid]
+        if self.kin is not None and npc_editorid in self.kin.copy_lead:
+            return self.kin.copy_lead[npc_editorid]
         return npc_editorid
 
     def assign(self, npc_editorid: str, class_name: str) -> Optional[Tuple[str, Optional[str]]]:
         """Assign a race (and optional breed) for an NPC.
 
-        Returns (race_editorid, breed_name) or None if the NPC should stay human.
+        Returns (race_editorid, breed_name) or None if the NPC should stay human. For a child
+        it's the adult race; the caller swaps in its child race.
         """
+        if npc_editorid not in self._done:
+            self._done[npc_editorid] = None       # a parent loop ends human
+            self._done[npc_editorid] = self._assign(npc_editorid, class_name)
+        return self._done[npc_editorid]
+
+    def _assign(self, npc_editorid: str, class_name: str):
         # Excluded?
         if npc_editorid in self.scheme.exclude_npcs:
+            self.why[npc_editorid] = 'exclude_npcs'
             return None
+        kin = self.kin
+        if kin is not None and npc_editorid in kin.group_of and npc_editorid in kin.people:
+            return self._in_group(npc_editorid, kin.group_of[npc_editorid])
+        if kin is not None and npc_editorid in kin.parent:
+            parent, how = kin.parent[npc_editorid]
+            if parent in kin.people:
+                result = self.assign(parent, kin.people[parent].cls)
+                self.why[npc_editorid] = f'parent {parent} ({how})'
+                return result
+            self.why[npc_editorid] = f'parent {parent} ({how}) isn\'t a furrifiable NPC; by class'
 
         # Pinned?
         if npc_editorid in self.scheme.npc_assignments:
             race_edid = self.scheme.npc_assignments[npc_editorid]
             breed = self._pick_breed(npc_editorid, race_edid)
+            self.why[npc_editorid] = 'pinned'
             return (race_edid, breed)
+        self.why.setdefault(npc_editorid, 'by class')
 
         # Race/breed signature: aliases and families both use leader
         effective_id = self.signature_for(npc_editorid)
@@ -85,6 +112,35 @@ class RaceAssigner:
         # Pick breed within race
         breed = self._pick_breed(effective_id, race_edid)
         return (race_edid, breed)
+
+    def _in_group(self, edid: str, key: str):
+        """A group member's race: its own pin; else a pin on one of its copies; else the group's
+        first pin by EditorID; else the group's race, hashed on the group's seed with the weights
+        of its first adult's class. The group shares the breed."""
+        kin = self.kin
+        members = kin.groups[key]
+        pins = {m: self.scheme.npc_assignments[m] for m in members if m in self.scheme.npc_assignments}
+        if len(set(pins.values())) > 1:
+            self.split[key] = pins
+        seed = kin.seed(key)
+        lead = kin.copy_lead.get(edid)
+        copy_pin = next((m for m in kin.copies.get(lead, []) if m in pins), None) if lead else None
+        if edid in pins:
+            race, why = pins[edid], 'pinned'
+        elif copy_pin is not None:
+            race, why = pins[copy_pin], f'{key}: pin on its copy {copy_pin}'
+        elif pins:
+            first = min(pins)
+            race, why = pins[first], f'{key}: pin on {first}'
+        else:
+            adults = [m for m in members if not kin.people[m].child] or members
+            weights = self.scheme.class_probabilities.get(kin.people[adults[0]].cls) or self.scheme.proportions
+            race = _weighted_pick(seed, weights) if weights else None
+            why = f'{key}: hashed, as {adults[0]}'
+        self.why[edid] = why
+        if race is None or race == '_HUMAN':
+            return None
+        return (race, self._pick_breed(seed, race))
 
     def _pick_breed(self, editorid: str, race_edid: str) -> Optional[str]:
         """Pick a breed within a race using the NPC's hash."""

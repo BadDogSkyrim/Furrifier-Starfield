@@ -19,17 +19,15 @@ import sys
 import time
 from pathlib import Path
 
-from fsftools.classify import Classifier, npc_attributes
+from fsftools.classify import Classifier
 from fsftools.probability import RaceAssigner
 from fsftools.config import load_scheme, load_builtin, load_races
 from fsftools.plugin_loader import (discover_data_dir, load_order_for_plugin,
-                           load_full_order, load_plugins, enumerate_human_npcs,
-                           npc_sex)
-from fsftools.crowd_builder import (CROWD_RACE, CrowdError, RETIRED_PLUGIN, add_crowd, check_beard_colors,
+                           load_full_order, load_plugins, npc_sex)
+from fsftools.crowd_builder import (CrowdError, RETIRED_PLUGIN, add_crowd, check_beard_colors,
                                     check_beard_models, copy_skeleton, crowd_plan, crowd_skeleton_paths,
                                     write_test_batch)
 from fsftools.furrify_npc import plan_individual_furrification, NpcChange
-from fsftools.progress import Progress
 from fsftools.race_pieces import add_race_pieces
 from esplib import Plugin
 from fsftools.race_data import RaceAppearance, avm_index, race_avm, tint_plugin_path, without_tint_plugins
@@ -231,18 +229,17 @@ def main():
     race_counts: dict[str, int] = {}
     no_appearance = human = no_config = 0
 
-    bar = Progress('Classifying NPCs')
-    for npc, vanilla_race_edid in enumerate_human_npcs(plugins, order):
-        bar.update()
-        if vanilla_race_edid == CROWD_RACE:  # crowds change through their outfits
-            continue
-        if args.only and not any(fnmatch.fnmatch((npc.editor_id or '').lower(), g.lower()) for g in args.only):
-            continue
-        attrs = npc_attributes(npc, plugins)
-        cls = classifier.classify(attrs)
-        class_counts[cls] = class_counts.get(cls, 0) + 1
+    # Everyone first: families, quest copies and parents reach past --only.
+    from fsftools.kinship import Kinship, collect_people
+    people, entries = collect_people(plugins, order, classifier, data_dir)
+    assigner.kin = kin = Kinship(people, builtin.kin, scheme)
+    final: dict[str, str] = {}             # EditorID -> the race it ends up with, for the log
+    no_child_race = set()
 
-        edid = attrs['EDITORID']
+    for npc, edid, cls, child in entries:
+        if args.only and not any(fnmatch.fnmatch((edid or '').lower(), g.lower()) for g in args.only):
+            continue
+        class_counts[cls] = class_counts.get(cls, 0) + 1
         if cls == 'CLASS_SKIP':
             no_appearance += 1
             continue
@@ -251,11 +248,25 @@ def main():
 
         if result is None:
             race_counts['HUMAN'] = race_counts.get('HUMAN', 0) + 1
+            final[edid] = 'ChildRace' if child else 'HumanRace'
             human += 1
             continue
 
         race_edid, breed = result
-        race_counts[race_edid] = race_counts.get(race_edid, 0) + 1
+        child_race = None
+        if child:
+            child_race = races[race_edid].child_race_editorid if race_edid in races else None
+            if child_race is None or plugins.get_record_by_edid('RACE', child_race) is None:
+                if race_edid not in no_child_race:
+                    print(f"  WARNING: {race_edid} has no child race in the load order "
+                          f"({child_race or 'none in its TOML'}; sf_child_race makes it): its children stay human")
+                    no_child_race.add(race_edid)
+                race_counts['HUMAN'] = race_counts.get('HUMAN', 0) + 1
+                final[edid] = 'ChildRace'
+                human += 1
+                continue
+        race_counts[child_race or race_edid] = race_counts.get(child_race or race_edid, 0) + 1
+        final[edid] = child_race or race_edid
 
         appearance = appearances.get(race_edid)
         if appearance is None:
@@ -264,14 +275,14 @@ def main():
             continue
 
         skin_tone = assigner.assign_skin_tone(edid, race_edid, breed, npc_sex(npc))
-        phenotype = assigner.assign_phenotype(edid, race_edid, breed, npc_sex(npc))
+        phenotype = None if child else assigner.assign_phenotype(edid, race_edid, breed, npc_sex(npc))
 
         change = plan_individual_furrification(
             npc, appearance, breed, skin_tone, phenotype, assigner,
-            keep_hair_from=plugins if args.keep_hair else None)
+            keep_hair_from=plugins if args.keep_hair else None, child_race=child_race,
+            beard_rule=kin.beard_rule(edid))
         individual_changes.append(change)
 
-    bar.close()
     elapsed = time.time() - t1
     total = sum(class_counts.values())
     print(f"\nClassified {total} NPCs in {elapsed:.1f}s:")
@@ -281,6 +292,8 @@ def main():
     print("\nAssignment:")
     for r, n in sorted(race_counts.items(), key=lambda x: -x[1]):
         print(f"  {r}: {n}")
+
+    print_kinship(kin, assigner, final)
 
     print(f"\n{len(individual_changes)} individual NPCs to furrify")
     if crowds:
@@ -328,11 +341,24 @@ def main():
     test_npcs, crowd_counts, crowd_notes = [], {}, []
     piece_counts, piece_notes = {}, []
 
+    child_races = {r.child_race_editorid for r in races.values() if r.child_race_editorid}
+
+    def perk_strings(plugin):
+        from fsftools.string_table import load_all_string_tables
+        return load_all_string_tables(data_dir, Path(plugin.file_path).stem)
+
     def extend(out):
         nonlocal test_npcs, crowd_counts, crowd_notes, piece_counts, piece_notes
         # First: it can add masters, and the crowd records refer to each other by this plugin's
         # index, which is the length of the master list when they're built.
         piece_counts, piece_notes = add_race_pieces(out, plugins, order, masters, data_dir, list(races))
+        if any(c.written and c.new_race_edid in child_races for c in individual_changes):
+            from fsftools.child_race import incapacitation_override
+            perk, note = incapacitation_override(plugins, perk_strings)
+            if perk is not None:
+                out.add_record(perk)
+            else:
+                piece_notes.append(note)
         if crowds:
             test_npcs, crowd_counts, crowd_notes = add_crowd(
                 out, plugins, order, masters, data_dir, crowds, test_npcs=args.crowd_test,
@@ -388,6 +414,30 @@ def main():
             print(f"  WARNING: {line}")
 
     return 1 if errors else 0
+
+
+def print_kinship(kin, assigner, final):
+    """Every surname family and quest-copy group with its members and races, then every child:
+    where its race came from. Only NPCs this run assigned (--only narrows it)."""
+    def race(e):
+        return final[e].replace('Race', '') if e in final else None
+
+    print("\nFamilies and quest copies (race: where it came from):")
+    for key, members in sorted(kin.groups.items()):
+        shown = [m for m in members if m in final]
+        if not shown:
+            continue
+        races = sorted({race(m) for m in shown})
+        flag = '  PINS DISAGREE: ' + ', '.join(f'{m}={r}' for m, r in sorted(assigner.split[key].items())) \
+            if key in assigner.split else ''
+        print(f"  {key} -> {'/'.join(races)} ({assigner.why.get(shown[0], '?')}){flag}")
+        print(f"    {', '.join(f'{m} [{race(m)}]' if len(races) > 1 else m for m in shown)}")
+    kids = sorted(e for e, p in kin.people.items() if p.child and e in final)
+    if kids:
+        print("\nChildren:")
+        for e in kids:
+            where = kin.group_of.get(e) or assigner.why.get(e, '?')
+            print(f"  {e} -> {race(e)} ({where})")
 
 
 if __name__ == '__main__':

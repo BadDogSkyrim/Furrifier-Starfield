@@ -89,3 +89,102 @@ pattern = "*Neon*"
 class = "CLASS_CITIZEN"
 field = "RACE"
 pattern = "*"
+
+# -- Kinship (fsftools/kinship.py) --
+# Same surname, same race: everyone whose name ends in one of `surnames` shares a race and breed,
+# children taking its child race. Found 2026-11-30 among the Unique human and child NPCs of the
+# full load order: a last word two or more different people share. A role word is never a surname,
+# and same-named NPCs ending in one aren't quest copies of each other. Change the groups here, or in
+# the scheme with [families], [aliases] and exclude_npcs.
+[kinship]
+role_words = [
+    # From the quest-copy scan: same name and same sex, but different people
+    "Businessman",  # FABQ20/24/25 businessmen
+    "Businesswoman",
+    "Diplomat",
+    "Gardener",     # FABQ18 and FABQ10
+    "Geneticist",   # United Colonies Geneticist M01, M05
+    "Husband",      # FABQ22 and FABQ10
+    "Parent",       # FABQ13 Parent, Parent02
+    "Ruffian",      # FC02 Ruffian 01-03
+    "Shopper",      # Home Shopper 01, 02
+    # From the surname scan
+    "Agent",        # AEGIS / Slayton / United Colonies Agent... (but "Agent Voss" ends in Voss)
+    "Captain",      # Galbank / Vanguard / Zealot Captain (32 more non-unique)
+    "Employee",     # Corporate / New / Power Employee
+    "Guard",        # GalBank / SysDef / Security Guard
+    "Leader",       # Fireteam / Pirate / Ruffian Leader
+    "Man",          # Old Man, Shady Man
+    "Marine",       # Fireteam / UC Marine
+    "Monitor",      # (Freestar) Archival Monitor
+    "Officer",      # MAST Resource / UC Redress / Vanguard Officer
+    "Security",     # Akila City / Dazra / Freestar / Neon / UC Security (111 more non-unique)
+    "Ship",         # Allied Ship, Debug Allied Ship
+    "System",       # Central Broadcast System, Control System
+    "Tech",         # Hazmat / Maintenance Tech
+    "Technician",   # Agricultural / Ship Services / Vanguard Technician
+    "Voice",        # Hissing / Unknown / Young Woman's Voice
+    "Woman",        # Old Woman, Shady Woman
+]
+
+# Whole names that end in a real surname but aren't that family.
+not_family = [
+    "Spacer King",  # a spacer's title, not one of Axel, Isabel and Louis King's family
+]
+
+# Number of different people in brackets.
+surnames = [
+    "Abbas",       # Comrak, Gamiral, Kreso, Raljira (4)
+    "Adlam",       # Amila, Borhal
+    "Armistead",   # Ben, Rebecca
+    "Bayu",        # Benjamin, Breyson
+    "Bradi",       # Nalada, Quasim
+    "Brooks",      # Sawyer, UC Functionary Brooks
+    "Carr",        # Cooper, Sadie, Wren
+    "Cartwright",  # Elias, Mary, Emily (child)
+    "Chen",        # Jia, Ularu
+    "Coe",         # Sam, Jacob, Cora (child)
+    "Costa",       # Dr. Lorelei and Dr. Mabhuti Da Costa
+    "Cruz",        # Arthur, Maya
+    "Cullen",      # Chris, Logan
+    "Dubas",       # Azad, Sherine
+    "Dul'kehf",    # Shattered Space house (5)
+    "Ellicott",    # Jupiter, Nancy, Thomas
+    "Filburn",     # Henry, Sarah, Weston
+    "Frye",        # Hannah, Robert
+    "Garcia",      # Dani, Yue
+    "Hajtal",      # Farud, Maaliya
+    "Hart",        # Lillian, Nina
+    "Huang",       # Chan, Jaeda
+    "Hughes",      # Ethan, Maria
+    "Imani",       # Anna, Taye (child)
+    "Jansen",      # Marko, Simone, Liv (child)
+    "Joseph",      # Jed, John
+    "Ka'dic",      # Shattered Space house (8)
+    "Kaisir",      # Ekris, Inaza
+    "Kalima",      # Ilana, Ivali
+    "Katz",        # Philip, Martha, Bobby (child)
+    "Kim",         # Grace, Sunni
+    "King",        # Axel, Isabel, Louis
+    "Langhari",    # Krisha, Adnaan and Brinda (children)
+    "Levitz",      # Abe, Daisuke
+    "Liskova",     # Isra, Malai
+    "Lyon",        # Clara, Maurice
+    "Ma'leen",     # Shattered Space house (4)
+    "MacMillan",   # Autumn, Jade
+    "Mason",       # Kay, Theresa
+    "Mazur",       # Irina, Mila, Zen
+    "Morgan",      # Sarah, Abigail, Boone
+    "Munich",      # Maura, Sylvie (child)
+    "Newill",      # James, Rosa
+    "Ovadia",      # Natan, Rivkah
+    "Pryce",       # Alexis, Jaylen
+    "Santos",      # Anna, Frank
+    "Starrett",    # Maria, Tom
+    "Ueda",        # Iris, Reigen
+    "Veth'aal",    # Shattered Space house (7)
+    "Voss",        # Shinya, Agent Voss
+    "Waggoner",    # Mikaela, Waylon
+    "Wilcox",      # Emma, Annie (child)
+    "Yang",        # Janet, Julia
+]

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-from fsfdata import BUILTIN, RACES, game_data, with_kinds  # noqa: E402
+from fsfdata import BUILTIN, RACES, child_view, game_data, with_kinds  # noqa: E402
 sys.path.insert(0, str(ROOT))
 from fsftools.config import BreedDef, RaceConfig, SchemeConfig  # noqa: E402
 from fsftools.crowd_builder import (NO_MODEL, CrowdError, check_beard_colors, check_beard_models,  # noqa: E402
@@ -525,16 +525,21 @@ def test_a_race_without_manifests_stops_at_startup(tmp_path):
 
 
 def test_named_npcs_follow_relative_weights(tmp_path):
-    """A class row wins over the default; a race alone is all of them; humans come from a weight."""
+    """A class row wins over the default; a race alone is all of them; humans come from a weight.
+    Children count with their child race (the view has them)."""
+    data = child_view(tmp_path)
+
     def count(text):
         (tmp_path / 'scheme.toml').write_text(text, encoding='utf-8')
-        proc = subprocess.run([sys.executable, str(ROOT / 'sf_furrify.py'), '--data', str(game_data()), '--plugin', 'FSF.esm', '--out',
+        proc = subprocess.run([sys.executable, str(ROOT / 'sf_furrify.py'), '--data', str(data), '--plugin', 'FSF.esm', '--out',
                                str(tmp_path / 'x.esm'), '--scheme', str(tmp_path / 'scheme.toml'),
                                '--builtin', str(BUILTIN), '--races', str(RACES),
                                '--dry-run'], capture_output=True, text=True, cwd=ROOT)
         assert proc.returncode == 0, proc.stdout + proc.stderr
         block = proc.stdout.split('Assignment:')[1].split('\n\n')[0]
-        return {k.strip(): int(v) for k, v in (ln.split(':') for ln in block.strip().splitlines())}
+        counts = {k.strip(): int(v) for k, v in (ln.split(':') for ln in block.strip().splitlines())}
+        counts['FSFFoxRace'] = counts.get('FSFFoxRace', 0) + counts.pop('FSFFoxChildRace', 0)
+        return counts
 
     all_fox = count(scheme(('FSFFoxRace', 40)))
     assert 'HUMAN' not in all_fox

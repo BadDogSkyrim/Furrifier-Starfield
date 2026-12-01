@@ -15,6 +15,7 @@ GROUPS = {
     'FACT', 'KYWD',  # for classification
     'GBFM',          # crowd regions
     'BMMO',          # biome markers: wildlife templates take their traits from one
+    'PERK',          # Skill_Incapacitation, which must spare furry children (child_race)
 }
 
 # Bethesda's own plugins (always present, assets in BA2)
@@ -185,16 +186,13 @@ def _is_wildlife_template(plugins: PluginSet, npc) -> bool:
 
 
 def enumerate_human_npcs(plugins: PluginSet, order: List[str] = None, verbose: bool = False):
-    """Yield (npc_record, race_edid) for all HumanRace and HumanCrowdRace NPCs, leaving out
-    wildlife templates."""
-    human = find_race(plugins, 'HumanRace', order)
-    crowd = find_race(plugins, 'HumanCrowdRace', order)
-
+    """Yield (npc_record, race_edid) for all HumanRace, ChildRace and HumanCrowdRace NPCs, leaving
+    out wildlife templates."""
     target_races = {}
-    if human:
-        target_races[id(human)] = 'HumanRace'
-    if crowd:
-        target_races[id(crowd)] = 'HumanCrowdRace'
+    for name in ('HumanRace', 'ChildRace', 'HumanCrowdRace'):
+        race = find_race(plugins, name, order)
+        if race:
+            target_races[id(race)] = name
 
     count = 0
     for npc in winning_records(plugins, 'NPC_', order):

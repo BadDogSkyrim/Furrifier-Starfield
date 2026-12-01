@@ -48,3 +48,19 @@ def with_kinds(plugin):
         path = here if here.is_file() else game_data() / m
         plugin.set_master_kind(m, master_kind_from_flags(read_tes4_flags(path)[0]))
     return plugin
+
+
+def child_view(tmp) -> Path:
+    """game_data() with an FSF.esm that has the race TOMLs' child races (sf_child_race), laid over
+    it in `tmp`. The snapshot's FSF.esm has none."""
+    from esplib import Plugin
+
+    from fsftools.child_race import add_child_races, load_vanilla, specs_from_races
+    from fsftools.config import load_races
+    from fsftools.overlay import merged_view
+    over = Path(tmp) / 'over'
+    over.mkdir()
+    fsf = Plugin.load(game_data() / 'FSF.esm')
+    add_child_races(fsf, load_vanilla(game_data()), specs_from_races(load_races(RACES).values()))
+    fsf.save(over / 'FSF.esm')
+    return merged_view(game_data(), over, replaces=[], hide=[], where=Path(tmp) / 'view')

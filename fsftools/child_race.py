@@ -396,3 +396,59 @@ def main(argv=None):
 if __name__ == '__main__':
     import sys
     sys.exit(main())
+
+
+# --- the furrifier's override for furry children -------------------------------------------------
+
+INCAPACITATE = 'Skill_Incapacitation'
+FN_GET_IS_RACE, FN_HAS_KEYWORD = 69, 560        # CTDA function indices
+CHILD_KEYWORD = 'ActorTypeChild'
+
+
+def incapacitation_override(plugins, strings_for):
+    """Skill_Incapacitation spares its target if it's ChildRace (GetIsRace ChildRace != 1, in each
+    entry point's Target conditions). A child race isn't ChildRace, so after each of those this adds
+    HasKeyword ActorTypeChild != 1: every child race has the keyword (ChildRace's). The other
+    records that test ChildRace by race need nothing: the handscanner's skips ActorSocialImmune,
+    which the child races have; ActorShouldShowSpacesuit's form takes RaceAllowShowSpacesuit, which
+    they have too; HumanRaceORChildRaceORHumanCorpseRace is used by nothing.
+
+    Returns (the override, or None, and a note when there's none). Only Starfield.esm's own record
+    is overridden: one another mod changed is left alone and noted."""
+    from pathlib import Path
+
+    from fsftools.race_pieces import _delocalize
+    perk = plugins.get_record_by_edid('PERK', INCAPACITATE)
+    if perk is None:
+        return None, f"{INCAPACITATE} isn't in the load order"
+    if Path(perk.plugin.file_path).name.lower() != VANILLA.lower():
+        return None, (f"{INCAPACITATE} is changed by {Path(perk.plugin.file_path).name}: left alone, so "
+                      f"furry children can be incapacitated. Its Target conditions want "
+                      f"HasKeyword {CHILD_KEYWORD} != 1 beside GetIsRace ChildRace != 1.")
+    child = int(plugins.get_record_by_edid('RACE', CHILD_RACE).form_id.value)
+    keyword = int(plugins.get_record_by_edid('KYWD', CHILD_KEYWORD).form_id.value)
+    rec = perk.copy()
+    rec.plugin = perk.plugin
+    subs, out, citc, added = rec.subrecords, [], None, 0
+    for sub in subs:
+        out.append(sub)
+        if sub.signature == 'CITC':
+            citc = sub
+        elif sub.signature in ('PRKE', 'PRKC'):
+            citc = None                 # an entry point's own conditions: no count
+        elif sub.signature == 'CTDA':
+            d = bytes(sub.data)
+            fn, param = struct.unpack_from('<H', d, 8)[0], struct.unpack_from('<I', d, 12)[0]
+            if fn == FN_GET_IS_RACE and param == child:
+                new = bytearray(d)
+                struct.pack_into('<H', new, 8, FN_HAS_KEYWORD)
+                struct.pack_into('<I', new, 12, keyword)
+                out.append(SubRecord('CTDA', bytes(new)))
+                if citc is not None:
+                    citc.data = struct.pack('<I', _u32(bytes(citc.data)) + 1)
+                added += 1
+    if not added:
+        return None, f"{INCAPACITATE} has no GetIsRace {CHILD_RACE} condition to stand beside"
+    subs[:] = out
+    _delocalize(rec, perk.plugin, strings_for)
+    return rec, None

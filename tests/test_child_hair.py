@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fsftools.hair_stage import CHARGEN_LISTS, child_edid, race_list_edid  # noqa: E402
 from fsftools.race_data import FLAG_EXTRA_PART, FLAG_FEMALE, FLAG_MALE  # noqa: E402
 from tests import tt  # noqa: E402
-from tests.fsfdata import BUILTIN, RACES, SCHEME, game_data, with_kinds  # noqa: E402
+from tests.fsfdata import BUILTIN, RACES, SCHEME, child_view, game_data, with_kinds  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CHILDREN = ['FSFFoxChildRace', 'FSFHyenaChildRace']
@@ -46,21 +46,6 @@ def races_with(tmp: Path, include):
     return folder
 
 
-def with_children(tmp: Path) -> Path:
-    """The test view with an FSF.esm that has the child races."""
-    from esplib import Plugin
-
-    from fsftools.child_race import add_child_races, load_vanilla, specs_from_races
-    from fsftools.config import load_races
-    from fsftools.overlay import merged_view
-    over = tmp / 'over'
-    over.mkdir()
-    fsf = Plugin.load(game_data() / 'FSF.esm')
-    add_child_races(fsf, load_vanilla(game_data()), specs_from_races(load_races(RACES).values()))
-    fsf.save(over / 'FSF.esm')
-    return merged_view(game_data(), over, replaces=[], hide=[], where=tmp / 'view')
-
-
 def hair_only(data: Path, out: Path, races: Path, *extra):
     cmd = [sys.executable, str(ROOT / 'sf_furrify.py'), '--data', str(data), '--plugin', 'FSF.esm',
            '--out', str(out), '--scheme', str(SCHEME), '--builtin', str(BUILTIN), '--races', str(races),
@@ -86,7 +71,7 @@ def fitted(tmp_path_factory):
     if not Path(tt.SF_ASSETS).is_dir():
         pytest.fail(f'asset folder missing: {tt.SF_ASSETS}')
     tmp = tmp_path_factory.mktemp('childhair')
-    data, races, out = with_children(tmp), races_with(tmp, HAIRS), tmp / 'mod'
+    data, races, out = child_view(tmp), races_with(tmp, HAIRS), tmp / 'mod'
     log = hair_only(data, out, races)
     return data, races, out, log
 
@@ -161,3 +146,95 @@ def test_without_the_child_races_it_says_so(tmp_path):
     for child in CHILDREN:
         assert f"{child} isn't in the load order" in log, log
     assert 'child hairs' not in log
+
+
+# --- the furrifier puts them on children ------------------------------------------------------
+
+KIDS = {'UC_NA_BobbyKatz': 'FSFCanine_Male_Child_Hair_Cropped',            # vanilla Cropped
+        'EncChildFaceF02': 'FSFCanine_Female_Child_Hair_Ponytail_HairMesh'}  # vanilla Ponytail
+
+
+@pytest.fixture(scope='module')
+def furrified(fitted):
+    """The scheme makes everyone a fox; two children and an adult, keeping their hair."""
+    data, races, out, _ = fitted
+    cmd = [sys.executable, str(ROOT / 'sf_furrify.py'), '--data', str(data), '--plugin', 'FSF.esm',
+           '--out', str(out / 'FSFNPC.esm'), '--scheme', str(SCHEME), '--builtin', str(BUILTIN),
+           '--races', str(races), '--assets', tt.SF_ASSETS, '--hair', '--keep-hair',
+           *[x for e in [*KIDS, 'UC_NA_MamaKatz'] for x in ('--only', e)]]
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return data, out, proc.stdout
+
+
+def _names(plugin, data, out, sig):
+    """{(home file lowered, object id): EditorID} for `sig` records of the files plugin names."""
+    from esplib import Plugin
+
+    from fsftools import formids
+    found = {}
+    for path in (data / 'FSF.esm', data / 'Starfield.esm', out / 'FSFHair.esm'):
+        p = with_kinds(Plugin.load(str(path), only_signatures={sig}))
+        for r in p:
+            if formids.is_own(int(r.form_id.value), p):
+                found[(path.name.lower(), formids.object_id(int(r.form_id.value), p))] = r.editor_id
+    return lambda v: found.get(tuple([formids.decode(v, plugin)[0].lower(), formids.decode(v, plugin)[1]]))
+
+
+def test_children_get_the_child_race_and_their_fitted_hair(furrified):
+    data, out, log = furrified
+    plugin, recs = records(out / 'FSFNPC.esm')
+    race = _names(plugin, data, out, 'RACE')
+    part = _names(plugin, data, out, 'HDPT')
+    npcs = {r.editor_id: r for r in plugin if r.signature == 'NPC_'}
+    assert race(int.from_bytes(bytes(npcs['UC_NA_MamaKatz'].get_subrecord('RNAM').data), 'little')) == 'FSFFoxRace'
+    for kid, hair in KIDS.items():
+        npc = npcs[kid]
+        assert race(int.from_bytes(bytes(npc.get_subrecord('RNAM').data), 'little')) == 'FSFFoxChildRace'
+        parts = {part(int.from_bytes(bytes(s.data), 'little')) for s in npc.get_subrecords('PNAM')}
+        assert hair in parts, (kid, parts)
+        assert not any('Beard' in (p or '') or 'Ruff' in (p or '') for p in parts), parts
+        assert not {s.signature for s in npc.subrecords} & {'FMRI', 'FMRG', 'BMPN'}, kid
+    assert 'UC_NA_BobbyKatz -> FSFFoxChild (surname:Katz)' in log
+
+
+def test_furry_children_cannot_be_incapacitated(furrified):
+    """Skill_Incapacitation's Target conditions get HasKeyword ActorTypeChild != 1 beside each
+    GetIsRace ChildRace != 1, and each block's count grows by one."""
+    import struct
+
+    from esplib import Plugin
+    _, out, _ = furrified
+    plugin, recs = records(out / 'FSFNPC.esm')
+    perk = recs[('PERK', 'Skill_Incapacitation')]
+    vanilla = Plugin.load(str(game_data() / 'Starfield.esm'), only_signatures={'PERK', 'KYWD', 'RACE'})
+    before = vanilla.get_record_by_editor_id('Skill_Incapacitation')
+    keyword = int(vanilla.get_record_by_editor_id('ActorTypeChild').form_id.value)
+    child = int(vanilla.get_record_by_editor_id('ChildRace').form_id.value)
+
+    def blocks(rec):
+        """[(CITC count, [(function, param)])] for each condition block."""
+        out = []
+        for s in rec.subrecords:
+            if s.signature == 'CITC':
+                out.append((struct.unpack('<I', bytes(s.data))[0], []))
+            elif s.signature in ('PRKE', 'PRKC'):
+                out.append((None, []))          # uncounted
+            elif s.signature == 'CTDA' and out:
+                d = bytes(s.data)
+                out[-1][1].append((struct.unpack_from('<H', d, 8)[0], struct.unpack_from('<I', d, 12)[0]))
+        return out
+    new, old = blocks(perk), blocks(before)
+    assert len(new) == len(old)
+    grown = 0
+    for (n_new, c_new), (n_old, c_old) in zip(new, old):
+        if n_old is not None:
+            assert n_new == len(c_new) and n_old == len(c_old)
+        if (69, child) in c_old:
+            assert c_new == [x for c in c_old for x in ([c, (560, keyword)] if c == (69, child) else [c])]
+            grown += 1
+        else:
+            assert c_new == c_old
+    assert grown == 3
+    full = perk.get_subrecord('FULL')
+    assert len(full.data) > 4 and bytes(full.data).endswith(b'\0'), 'delocalized: the output has no strings'

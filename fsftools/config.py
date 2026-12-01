@@ -21,6 +21,8 @@ class SchemeConfig:
     aliases: Dict[str, List[str]] = field(default_factory=dict)
     # alias_name -> [npc_editorid, ...] -- same NPC different contexts, share everything
     exclude_npcs: List[str] = field(default_factory=list)
+    parents: Dict[str, str] = field(default_factory=dict)
+    # child npc_editorid -> parent npc_editorid, for children kinship can't place
 
 
 def load_scheme(path: Path) -> SchemeConfig:
@@ -41,6 +43,7 @@ def load_scheme(path: Path) -> SchemeConfig:
     cfg.families = {k: list(v) for k, v in raw.get('families', {}).items()}
     cfg.aliases = {k: list(v) for k, v in raw.get('aliases', {}).items()}
     cfg.exclude_npcs = list(raw.get('exclude_npcs', []))
+    cfg.parents = dict(raw.get('parents', {}))
 
     return cfg
 
@@ -66,6 +69,7 @@ class ClassRule:
 class BuiltinConfig:
     """Classification rules that ship with the tool."""
     rules: List[ClassRule] = field(default_factory=list)
+    kin: object = None      # fsftools.kinship.KinConfig, from [kinship]
 
 
 def load_builtin(path: Path) -> BuiltinConfig:
@@ -73,7 +77,8 @@ def load_builtin(path: Path) -> BuiltinConfig:
     with open(path, 'rb') as f:
         raw = tomllib.load(f)
 
-    cfg = BuiltinConfig()
+    from fsftools.kinship import load_kin_config
+    cfg = BuiltinConfig(kin=load_kin_config(raw))
     for entry in raw.get('class_match', []):
         cfg.rules.append(ClassRule(
             class_name=entry['class'],

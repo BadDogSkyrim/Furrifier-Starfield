@@ -44,9 +44,14 @@ class NpcChange:
 
 def plan_individual_furrification(npc_rec, appearance: RaceAppearance, breed_name: Optional[str],
                                   skin_tone: int, phenotype: Optional[str], assigner,
-                                  keep_hair_from=None) -> NpcChange:
-    """keep_hair_from: the plugins, to keep the NPC's own hair part (--keep-hair); None drops it."""
-    """Plan the changes for one individual (HumanRace) NPC. Writes nothing."""
+                                  keep_hair_from=None, child_race: Optional[str] = None,
+                                  beard_rule=None) -> NpcChange:
+    """Plan the changes for one individual NPC. Writes nothing.
+
+    keep_hair_from: the plugins, to keep the NPC's own hair part (--keep-hair); None drops it.
+    child_race: a child's race (the adult's child race). A child gets the adult race's looks
+    without a beard or face shaping: pass phenotype None.
+    beard_rule: a quest copy's (Kinship.beard_rule)."""
     from fsftools.plugin_loader import npc_sex
 
     edid = npc_rec.editor_id or ''
@@ -54,10 +59,11 @@ def plan_individual_furrification(npc_rec, appearance: RaceAppearance, breed_nam
     signature = assigner.appearance_signature_for(edid)
 
     change = NpcChange(npc_editorid=edid, source=npc_rec, sex=sex,
-                       new_race_edid=appearance.cfg.editorid, breed_name=breed_name, new_ston=skin_tone)
-    _plan_head_parts(change, appearance, signature)
+                       new_race_edid=child_race or appearance.cfg.editorid, breed_name=breed_name,
+                       new_ston=skin_tone)
+    _plan_head_parts(change, appearance, signature, 'none' if child_race else beard_rule)
     if keep_hair_from is not None:
-        change.kept_hair = npc_hair_parts(npc_rec, keep_hair_from, race_head_prefix(appearance, sex))
+        change.kept_hair = npc_hair_parts(npc_rec, keep_hair_from, race_head_prefix(appearance, sex), sex)
         own = npc_hair_parts(npc_rec, keep_hair_from)
         change.unfitted_hair = [h.editor_id for h, o in zip(change.kept_hair, own)
                                 if h is o and h.get_subrecord('MODL') is not None]   # no model: nothing to fit
@@ -85,19 +91,23 @@ def race_head_prefix(appearance, sex: str) -> Optional[str]:
     return None
 
 
-def npc_hair_parts(npc_rec, plugins, fitted_prefix: Optional[str] = None) -> List[object]:
+def npc_hair_parts(npc_rec, plugins, fitted_prefix: Optional[str] = None,
+                   sex: Optional[str] = None) -> List[object]:
     """The NPC's own hair parts (HDPT type 3). Its eyebrows and beard sit on a human face; only
     the hair is kept. With `fitted_prefix` (the race head's, e.g. FSFCanine), a hair is swapped for
     its copy fitted to that head (hair_stage), when the load order has one; a hair without one keeps
-    its human shape."""
-    from fsftools.hair_stage import fitted_edid
+    its human shape. A child's hair is fitted once per sex: `sex` picks the copy."""
+    from fsftools.hair_stage import child_edid, fitted_edid
     out = []
     for s in npc_rec.get_subrecords('PNAM'):
         part = plugins.resolve_form_id(s.get_form_id(0), npc_rec.plugin)
         kind = part.get_subrecord('PNAM') if part is not None else None
         if kind is not None and len(kind.data) == 4 and struct.unpack('<I', bytes(kind.data))[0] == HDPT_HAIR:
             if fitted_prefix:
-                part = plugins.get_record_by_edid('HDPT', fitted_edid(part.editor_id, fitted_prefix)) or part
+                child = (part.editor_id or '').lower().startswith('human_child_') and sex
+                name = child_edid(part.editor_id, fitted_prefix, sex) if child else \
+                    fitted_edid(part.editor_id, fitted_prefix)
+                part = plugins.get_record_by_edid('HDPT', name) or part
             out.append(part)
     return out
 
@@ -106,17 +116,24 @@ def _pick(options, signature: str, salt: str):
     return options[_stable_hash(f'{signature}:{salt}') % len(options)]
 
 
-def _plan_head_parts(change, appearance, signature):
+def _plan_head_parts(change, appearance, signature, beard_rule=None):
     """The race's parts for this sex, plus one random facial-hair part if the sex has any and the
-    NPC passes the race's facial-hair chance. Every PNAM is rewritten, so a miss drops any beard."""
+    NPC passes the race's facial-hair chance. Every PNAM is rewritten, so a miss drops any beard.
+    beard_rule (Kinship.beard_rule): 'none' gives no beard (a child, or a quest copy without one
+    when another copy has one); ('pick', i) gives a copy the i-th beard on from where its group's
+    roll lands, skipping the chance, so different vanilla beards get different furry ones."""
     change.head_parts = list(appearance.base_parts[change.sex])
     candidates = appearance.facial_hair[change.sex]
-    if not candidates:
+    if not candidates or beard_rule == 'none':
         return
-    chance = appearance.cfg.facial_hair_chance(change.sex)
-    if chance < 1.0 and (_stable_hash(f'{signature}:facial_hair_chance') % 1000) / 1000.0 >= chance:
-        return
-    part = _pick(candidates, signature, 'hair')
+    if isinstance(beard_rule, tuple):
+        start = _stable_hash(f'{signature}:hair') % len(candidates)
+        part = candidates[(start + beard_rule[1]) % len(candidates)]
+    else:
+        chance = appearance.cfg.facial_hair_chance(change.sex)
+        if chance < 1.0 and (_stable_hash(f'{signature}:facial_hair_chance') % 1000) / 1000.0 >= chance:
+            return
+        part = _pick(candidates, signature, 'hair')
     change.head_parts.append(part)
     colors = appearance.beard_colors.get(part.editor_id)
     if colors:
