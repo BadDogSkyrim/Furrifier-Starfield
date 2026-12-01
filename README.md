@@ -39,6 +39,7 @@ relative to the file, so the folder works wherever it is deployed.
 ## Docs
 
 - `docs/Crowd_Race_Instructions.md`: building a crowd race, end to end.
+- `docs/Designing_NPCs.md`: setting one NPC's look by hand in the scheme (`[npcs.<EditorID>]`, `--show`).
 - `docs/plan_*.md`: design notes.
 
 ## Tests

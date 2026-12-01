@@ -8,6 +8,80 @@ from typing import Dict, List, Optional
 # ── scheme.toml ─────────────────────────────────────────────────────────────
 
 @dataclass
+class TintDesign:
+    """One tint slot of a designed NPC: an option key, or 'none' to leave the slot off."""
+    option: str
+    intensity: Optional[int] = None     # None: the race layer's
+    color: Optional[str] = None         # a key in the slot's Modulation group; None: rolled
+
+
+@dataclass
+class NpcDesign:
+    """[npcs.<EditorID>]: the parts of one NPC's look set by hand. None means rolled as usual."""
+    race: Optional[str] = None
+    breed: Optional[str] = None
+    phenotype: Optional[str] = None
+    skin_tone: Optional[int] = None
+    hair: Optional[str] = None          # an HDPT EditorID, 'keep' or 'none'
+    facial_hair: Optional[str] = None   # an HDPT EditorID or 'none'
+    hair_color: Optional[str] = None
+    facial_hair_color: Optional[str] = None
+    eye_color: Optional[str] = None
+    tints: Dict[str, TintDesign] = field(default_factory=dict)
+    morphs: Dict[str, float] = field(default_factory=dict)
+
+    def named(self) -> List[str]:
+        """The keys this design sets, for the log."""
+        out = [k for k in DESIGN_KEYS if getattr(self, k) is not None]
+        out += [f'tints.{slot}' for slot in self.tints] + [f'morphs.{key}' for key in self.morphs]
+        return out
+
+
+DESIGN_KEYS = ('race', 'breed', 'phenotype', 'skin_tone', 'hair', 'facial_hair', 'hair_color',
+               'facial_hair_color', 'eye_color')
+_TINT_KEYS = {'option', 'intensity', 'color'}
+
+
+def _design(edid: str, raw) -> NpcDesign:
+    """One [npcs.<EditorID>] table. Mistakes in its shape raise ValueError naming the NPC."""
+    if not isinstance(raw, dict):
+        raise ValueError(f"[npcs.{edid}] must be a table")
+    unknown = set(raw) - set(DESIGN_KEYS) - {'tints', 'morphs'}
+    if unknown:
+        raise ValueError(f"[npcs.{edid}]: unknown key {', '.join(sorted(unknown))}; "
+                         f"the keys are {', '.join(DESIGN_KEYS)}, tints, morphs")
+    d = NpcDesign()
+    for key in DESIGN_KEYS:
+        if key not in raw:
+            continue
+        value = raw[key]
+        if key == 'skin_tone':
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"[npcs.{edid}] skin_tone must be a whole number from 0, as in the race TOMLs")
+        elif not isinstance(value, str) or not value:
+            raise ValueError(f"[npcs.{edid}] {key} must be a name")
+        setattr(d, key, value)
+    for slot, value in raw.get('tints', {}).items():
+        if isinstance(value, str):
+            value = {'option': value}
+        if not isinstance(value, dict) or 'option' not in value:
+            raise ValueError(f"[npcs.{edid}.tints] {slot}: give an option name, or {{ option = ... }}")
+        unknown = set(value) - _TINT_KEYS
+        if unknown:
+            raise ValueError(f"[npcs.{edid}.tints] {slot}: unknown key {', '.join(sorted(unknown))}; "
+                             f"the keys are option, intensity, color")
+        intensity = value.get('intensity')
+        if intensity is not None and (not isinstance(intensity, int) or not 1 <= intensity <= 128):
+            raise ValueError(f"[npcs.{edid}.tints] {slot}: intensity must be 1-128")
+        d.tints[slot] = TintDesign(str(value['option']), intensity, value.get('color'))
+    for key, value in raw.get('morphs', {}).items():
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0.0 <= value <= 1.0:
+            raise ValueError(f"[npcs.{edid}.morphs] {key} must be 0.0-1.0")
+        d.morphs[key] = float(value)
+    return d
+
+
+@dataclass
 class SchemeConfig:
     """User-editable probability and assignment settings."""
     proportions: Dict[str, int] = field(default_factory=dict)
@@ -23,6 +97,8 @@ class SchemeConfig:
     exclude_npcs: List[str] = field(default_factory=list)
     parents: Dict[str, str] = field(default_factory=dict)
     # child npc_editorid -> parent npc_editorid, for children kinship can't place
+    npcs: Dict[str, NpcDesign] = field(default_factory=dict)
+    # npc_editorid -> the parts of its look set by hand; a design's race is also a pin
 
 
 def load_scheme(path: Path) -> SchemeConfig:
@@ -44,6 +120,12 @@ def load_scheme(path: Path) -> SchemeConfig:
     cfg.aliases = {k: list(v) for k, v in raw.get('aliases', {}).items()}
     cfg.exclude_npcs = list(raw.get('exclude_npcs', []))
     cfg.parents = dict(raw.get('parents', {}))
+    for edid, table in raw.get('npcs', {}).items():
+        design = cfg.npcs[edid] = _design(edid, table)
+        if design.race is not None:
+            if edid in cfg.npc_assignments:
+                raise ValueError(f"{edid} has a race in both [npc_assignments] and [npcs.{edid}]: keep one")
+            cfg.npc_assignments[edid] = design.race
 
     return cfg
 

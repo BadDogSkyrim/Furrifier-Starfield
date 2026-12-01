@@ -13,9 +13,8 @@ from fsftools.furrify_npc import NpcChange
 
 _FLOAT_ONE = struct.pack('<f', 1.0)
 
-# NPC_ subrecords that follow the head parts, and those that follow FHCL (sf1 NPC_ definition).
+# NPC_ subrecords that follow the head parts (sf1 NPC_ definition).
 _AFTER_PNAM = ('ZNAM', 'NAM5')
-_AFTER_FHCL = ('BCOL', 'ECOL', 'JCOL', 'TETC', 'PRON', 'ONA2')
 
 
 def _z(s: str) -> bytes:
@@ -206,18 +205,29 @@ def _write_appearance_block(npc, change):
     subs[start:stop] = block
 
 
-def _write_tail(npc, change):
-    """STON, and the facial-hair colour if a part was picked."""
-    npc.get_subrecord('STON').data = bytes([change.new_ston])
-    if change.facial_hair_color is None:
+# The colour strings after STON, in the record's order (sf1 NPC_ definition).
+_COLOURS = ('HCOL', 'FHCL', 'BCOL', 'ECOL', 'JCOL', 'TETC', 'PRON', 'ONA2')
+
+
+def _set_string(npc, sig: str, value: str):
+    """Set a colour string, adding it in its place if the record has none."""
+    sub = npc.get_subrecord(sig)
+    if sub is not None:
+        sub.data = _z(value)
         return
-    fhcl = npc.get_subrecord('FHCL')
-    if fhcl is not None:
-        fhcl.data = _z(change.facial_hair_color)
-        return
+    later = _COLOURS[_COLOURS.index(sig) + 1:]
     subs = npc.subrecords
-    at = next((i for i, s in enumerate(subs) if s.signature in _AFTER_FHCL), len(subs))
-    subs.insert(at, _new_sub('FHCL', _z(change.facial_hair_color)))
+    at = next((i for i, s in enumerate(subs) if s.signature in later), len(subs))
+    subs.insert(at, _new_sub(sig, _z(value)))
+
+
+def _write_tail(npc, change):
+    """STON; the facial-hair colour if a part was picked; hair and eye colour if designed."""
+    npc.get_subrecord('STON').data = bytes([change.new_ston])
+    for sig, value in (('HCOL', change.hair_color), ('FHCL', change.facial_hair_color),
+                       ('ECOL', change.eye_color)):
+        if value is not None:
+            _set_string(npc, sig, value)
 
 
 def _clear_traits_template(npc):

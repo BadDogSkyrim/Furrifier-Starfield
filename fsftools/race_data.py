@@ -245,12 +245,13 @@ class RaceAppearance:
         The whole group is the pool unless the layer's colors narrow it. Full-colour slots have no
         such group and keep a zero NNAM.
         """
-        out = {}
+        out, self.color_names = {}, {}        # color_names: each list's keys, in the same order
         for layer in self.cfg.tint_layers:
             group = avm.get((KIND_MODULATION, layer.slot))
             entries = group_entries(group) if group is not None else {}
             if entries and not layer.colors:
                 out[layer.slot] = [color for _, color in entries.values()]
+                self.color_names[layer.slot] = list(entries)
                 continue
             if not layer.colors:
                 continue
@@ -258,7 +259,18 @@ class RaceAppearance:
                 if name not in entries:
                     self.problems.append(f"{layer.slot}: no colour {name} in its Modulation group")
             out[layer.slot] = [entries[n][1] for n in layer.colors if n in entries]
+            self.color_names[layer.slot] = [n for n in layer.colors if n in entries]
         return out
+
+    def tone_count(self, sex: str, phenotype: Optional[str]) -> Tuple[int, str]:
+        """How many skin tones this sex and phenotype have, and the list that holds it to that. A
+        child's face (no phenotype) is the sex's default."""
+        face = phenotype or ('female' if sex == 'FEMALE' else 'male') + '_default'
+        bounds = [b for b in [self._tone_limits(self.avm).get(sex)] if b]
+        n = self._face_tone_count(self.avm, face)
+        if n is not None:
+            bounds.append((n, face))
+        return min(bounds) if bounds else (0, 'the race')
 
     def _check_phenotypes(self):
         for breed in self.cfg.breeds:

@@ -27,7 +27,7 @@ from fsftools.plugin_loader import (discover_data_dir, load_order_for_plugin,
 from fsftools.crowd_builder import (CrowdError, RETIRED_PLUGIN, add_crowd, check_beard_colors,
                                     check_beard_models, copy_skeleton, crowd_plan, crowd_skeleton_paths,
                                     write_test_batch)
-from fsftools.furrify_npc import plan_individual_furrification, NpcChange
+from fsftools.furrify_npc import DesignError, NpcChange, plan_individual_furrification
 from fsftools.race_pieces import add_race_pieces
 from esplib import Plugin
 from fsftools.race_data import RaceAppearance, avm_index, race_avm, tint_plugin_path, without_tint_plugins
@@ -97,6 +97,10 @@ def parse_args(argv=None):
                         'parts (a kept hair) from here when they aren\'t loose in Data')
     p.add_argument('--dry-run', action='store_true',
                    help='Classify and assign but do not write the plugin')
+    p.add_argument('--show', action='append', default=[], metavar='EDITORID',
+                   help='Print this NPC\'s look as a [npcs.<EditorID>] design to paste into the scheme '
+                        'and edit (repeatable). Implies --only and --dry-run; give your usual flags '
+                        '(--keep-hair) so it shows what your run makes')
     p.add_argument('--verbose', '-v', action='store_true')
     p.add_argument('--log', type=Path, metavar='FILE',
                    help='Also write everything printed, errors included, to this file')
@@ -104,6 +108,9 @@ def parse_args(argv=None):
     # Fitting the hair is for wearing it: --hair alone used to fit it and put it on no one.
     if args.hair:
         args.keep_hair = True
+    if args.show:
+        args.only += args.show
+        args.dry_run = True
     return args
 
 
@@ -132,7 +139,11 @@ def main():
             return 2
 
     # Load configuration
-    scheme = load_scheme(args.scheme)
+    try:
+        scheme = load_scheme(args.scheme)
+    except ValueError as e:
+        print(f"ERROR: {args.scheme}: {e}")
+        return 2
     builtin = load_builtin(args.builtin)
     races = load_races(args.races)
 
@@ -235,6 +246,8 @@ def main():
     assigner.kin = kin = Kinship(people, builtin.kin, scheme)
     final: dict[str, str] = {}             # EditorID -> the race it ends up with, for the log
     no_child_race = set()
+    design_problems: list[str] = []
+    designs = designs_by_npc(scheme, kin, design_problems)
 
     for npc, edid, cls, child in entries:
         if args.only and not any(fnmatch.fnmatch((edid or '').lower(), g.lower()) for g in args.only):
@@ -274,14 +287,36 @@ def main():
             no_config += 1
             continue
 
+        design = designs.get(edid)
+        if design is not None and design.breed is not None:
+            names = [b.name for b in races[race_edid].breeds]
+            if design.breed not in names:
+                design_problems.append(f"{edid}: breed {design.breed} isn't one of {race_edid}'s: {', '.join(names)}")
+            else:
+                breed = design.breed
         skin_tone = assigner.assign_skin_tone(edid, race_edid, breed, npc_sex(npc))
         phenotype = None if child else assigner.assign_phenotype(edid, race_edid, breed, npc_sex(npc))
+        if design is not None:
+            skin_tone = skin_tone if design.skin_tone is None else design.skin_tone
+            phenotype = phenotype if design.phenotype is None or child else design.phenotype
 
-        change = plan_individual_furrification(
-            npc, appearance, breed, skin_tone, phenotype, assigner,
-            keep_hair_from=plugins if args.keep_hair else None, child_race=child_race,
-            beard_rule=kin.beard_rule(edid))
+        try:
+            change = plan_individual_furrification(
+                npc, appearance, breed, skin_tone, phenotype, assigner,
+                keep_hair_from=plugins if args.keep_hair or (design and design.hair == 'keep') else None,
+                child_race=child_race, beard_rule=kin.beard_rule(edid), design=design, plugins=plugins)
+        except DesignError as e:
+            design_problems.append(str(e))
+            continue
         individual_changes.append(change)
+
+    for name in sorted(set(scheme.npcs) - set(people)):
+        print(f"  WARNING: [npcs.{name}] names no NPC in the load order")
+    if design_problems:
+        print("\nERROR: the scheme's [npcs] designs have mistakes:")
+        for line in design_problems:
+            print('  ' + line.replace('\n', '\n  '))
+        return 2
 
     elapsed = time.time() - t1
     total = sum(class_counts.values())
@@ -294,6 +329,11 @@ def main():
         print(f"  {r}: {n}")
 
     print_kinship(kin, assigner, final)
+    designed = [c for c in individual_changes if c.designed]
+    if designed:
+        print("\nDesigned NPCs:")
+        for c in designed:
+            print(f"  {c.npc_editorid} designed: {', '.join(c.designed)}")
 
     print(f"\n{len(individual_changes)} individual NPCs to furrify")
     if crowds:
@@ -312,6 +352,16 @@ def main():
               f"{c.phenotype} parts={[h.editor_id for h in c.head_parts]} "
               f"tints={[t.option for t in c.tints]}")
 
+    if args.show:
+        from fsftools.npc_design import show
+        shown = [c for c in individual_changes if c.npc_editorid in args.show]
+        print("\n# --show: paste into the scheme, delete what you're happy with, edit the rest")
+        for c in shown:
+            own = scheme.npcs.get(c.npc_editorid)
+            print(show(c, races, pinned=c.npc_editorid in scheme.npc_assignments and not (own and own.race)))
+        for name in sorted(set(args.show) - {c.npc_editorid for c in shown}):
+            print(f"# {name}: not furrified in this run (not found, excluded or human)")
+        print("# end of --show")
     if args.dry_run:
         return 0
 
@@ -414,6 +464,24 @@ def main():
             print(f"  WARNING: {line}")
 
     return 1 if errors else 0
+
+
+def designs_by_npc(scheme, kin, problems):
+    """{EditorID: its [npcs] design}. A quest copy is one person: a design on any copy is every
+    copy's, and copies designed two ways are a mistake."""
+    out = dict(scheme.npcs)
+    for lead, members in kin.copies.items():
+        designed = {m: scheme.npcs[m] for m in members if m in scheme.npcs}
+        if not designed:
+            continue
+        if len({repr(d) for d in designed.values()}) > 1:
+            problems.append(f"{', '.join(sorted(designed))}: copies of one person, designed two ways; "
+                            f"design one of them")
+            continue
+        design = next(iter(designed.values()))
+        for m in members:
+            out[m] = design
+    return out
 
 
 def print_kinship(kin, assigner, final):

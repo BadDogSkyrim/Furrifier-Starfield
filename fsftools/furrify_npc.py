@@ -19,6 +19,7 @@ class TintEntry:
     texture: str     # VNAM — the bake uses this path literally
     color: bytes     # NNAM — zero for full-colour textures
     intensity: int   # INTV
+    color_name: Optional[str] = None   # the colour's key in the slot's Modulation group, for --show
 
 
 @dataclass
@@ -40,37 +41,128 @@ class NpcChange:
     written: bool = False                # its override made it into the plugin
     kept_hair: List[object] = field(default_factory=list)    # the NPC's own hair parts (--keep-hair)
     unfitted_hair: List[str] = field(default_factory=list)   # kept hairs with no copy fitted to the head
+    hair_color: Optional[str] = None     # HCOL, only when designed: otherwise the NPC keeps its own
+    eye_color: Optional[str] = None      # ECOL, likewise
+    designed: List[str] = field(default_factory=list)        # the keys its scheme design set
+
+
+class DesignError(ValueError):
+    """An [npcs.<EditorID>] design names something the race doesn't have. Says what it does have."""
 
 
 def plan_individual_furrification(npc_rec, appearance: RaceAppearance, breed_name: Optional[str],
                                   skin_tone: int, phenotype: Optional[str], assigner,
                                   keep_hair_from=None, child_race: Optional[str] = None,
-                                  beard_rule=None) -> NpcChange:
+                                  beard_rule=None, design=None, plugins=None) -> NpcChange:
     """Plan the changes for one individual NPC. Writes nothing.
 
     keep_hair_from: the plugins, to keep the NPC's own hair part (--keep-hair); None drops it.
     child_race: a child's race (the adult's child race). A child gets the adult race's looks
     without a beard or face shaping: pass phenotype None.
-    beard_rule: a quest copy's (Kinship.beard_rule)."""
+    beard_rule: a quest copy's (Kinship.beard_rule).
+    design: its scheme design (config.NpcDesign). The caller has already put its race, breed,
+    phenotype and skin tone in the arguments; the rest is used here in place of the rolls. Every
+    mistake in it is gathered into one DesignError. plugins: the load order, for a designed hair."""
     from fsftools.plugin_loader import npc_sex
 
     edid = npc_rec.editor_id or ''
     sex = npc_sex(npc_rec)
     signature = assigner.appearance_signature_for(edid)
+    problems: List[str] = []
 
     change = NpcChange(npc_editorid=edid, source=npc_rec, sex=sex,
                        new_race_edid=child_race or appearance.cfg.editorid, breed_name=breed_name,
                        new_ston=skin_tone)
-    _plan_head_parts(change, appearance, signature, 'none' if child_race else beard_rule)
-    if keep_hair_from is not None:
+    if design is not None:
+        change.designed = design.named()
+        if child_race and (design.phenotype or design.morphs or design.facial_hair or design.facial_hair_color):
+            problems.append("a child has no phenotype, morphs, facial hair or facial-hair colour: "
+                            "take those out of its design")
+            design = _without_adult_parts(design)
+        if design.phenotype is not None:
+            prefix = 'female_' if sex == 'FEMALE' else 'male_'
+            if design.phenotype not in appearance.phenotype_ids or not design.phenotype.startswith(prefix):
+                choices = sorted(p for p in appearance.phenotype_ids if p.startswith(prefix))
+                problems.append(f"phenotype {design.phenotype} isn't one of the race's: {', '.join(choices)}")
+                phenotype = None
+        if design.skin_tone is not None:
+            count, where = appearance.tone_count(sex, phenotype)
+            if design.skin_tone >= count:
+                problems.append(f"skin_tone {design.skin_tone}: {where} has 0-{count - 1}")
+    _plan_head_parts(change, appearance, signature, 'none' if child_race else beard_rule, design, problems)
+    if design is not None and design.hair not in (None, 'keep'):
+        if design.hair != 'none':
+            part = _designed_hair(design.hair, plugins, appearance, sex, bool(child_race), problems)
+            change.kept_hair = [part] if part is not None else []
+        change.head_parts += change.kept_hair
+    elif keep_hair_from is not None:
         change.kept_hair = npc_hair_parts(npc_rec, keep_hair_from, race_head_prefix(appearance, sex), sex)
         own = npc_hair_parts(npc_rec, keep_hair_from)
         change.unfitted_hair = [h.editor_id for h, o in zip(change.kept_hair, own)
                                 if h is o and h.get_subrecord('MODL') is not None]   # no model: nothing to fit
         change.head_parts += change.kept_hair
-    _plan_tints(change, appearance, signature)
-    _plan_face(change, appearance, phenotype, signature)
+    _plan_tints(change, appearance, signature, design, problems)
+    _plan_face(change, appearance, phenotype, signature, design, problems)
+    if design is not None:
+        _plan_colours(change, appearance, design, problems)
+    if problems:
+        raise DesignError('\n'.join(f'{edid}: {p}' for p in problems))
     return change
+
+
+def _without_adult_parts(design):
+    from dataclasses import replace
+    return replace(design, phenotype=None, morphs={}, facial_hair=None, facial_hair_color=None)
+
+
+def _designed_hair(name, plugins, appearance, sex, child, problems):
+    """A designed hair by EditorID: a vanilla hair goes to its copy fitted to the race's head."""
+    from fsftools.hair_stage import child_edid, fitted_edid
+    part = plugins.get_record_by_edid('HDPT', name) if plugins is not None else None
+    kind = part.get_subrecord('PNAM') if part is not None else None
+    if kind is None or len(kind.data) != 4 or struct.unpack('<I', bytes(kind.data))[0] != HDPT_HAIR:
+        problems.append(f"hair {name} isn't a hair head part in the load order")
+        return None
+    prefix = race_head_prefix(appearance, sex)
+    if prefix and not name.lower().startswith(prefix.lower() + '_'):
+        fitted = child_edid(name, prefix, sex) if child and name.lower().startswith('human_child_') \
+            else fitted_edid(name, prefix)
+        part = plugins.get_record_by_edid('HDPT', fitted)
+        if part is None:
+            problems.append(f"hair {name} has no copy fitted to the {prefix} head ({fitted}): add it to "
+                            f"the race TOML's [hair] include and run with --hair")
+    return part
+
+
+def _plan_colours(change, appearance, design, problems):
+    """Hair and eye colour are only ever designed: an NPC otherwise keeps its own."""
+    from fsftools.race_data import KIND_MODULATION, KIND_SIMPLE, group_entries
+    avm = appearance.avm
+    if design.hair_color is not None:
+        keys = set()
+        for hair in change.kept_hair:
+            nam2 = hair.get_subrecord('NAM2')
+            group = avm.get((KIND_SIMPLE, _z_text(nam2))) if nam2 is not None else None
+            if group is not None:
+                keys |= set(group_entries(group))
+        if not keys:
+            group = avm.get((KIND_MODULATION, 'HairFollicleMask'))
+            keys = set(group_entries(group)) if group is not None else set()
+        if design.hair_color not in keys:
+            problems.append(f"hair_color {design.hair_color} isn't one of the hair's colours: {', '.join(sorted(keys))}")
+        else:
+            change.hair_color = design.hair_color
+    if design.eye_color is not None:
+        group = avm.get((KIND_SIMPLE, 'EyeColor'))
+        keys = set(group_entries(group)) if group is not None else set()
+        if design.eye_color not in keys:
+            problems.append(f"eye_color {design.eye_color} isn't in the EyeColor group: {', '.join(sorted(keys))}")
+        else:
+            change.eye_color = design.eye_color
+
+
+def _z_text(sub) -> str:
+    return bytes(sub.data).rstrip(b'\0').decode('utf-8', 'replace')
 
 
 HDPT_HAIR = 3     # HDPT PNAM part type
@@ -116,40 +208,93 @@ def _pick(options, signature: str, salt: str):
     return options[_stable_hash(f'{signature}:{salt}') % len(options)]
 
 
-def _plan_head_parts(change, appearance, signature, beard_rule=None):
+def _plan_head_parts(change, appearance, signature, beard_rule=None, design=None, problems=None):
     """The race's parts for this sex, plus one random facial-hair part if the sex has any and the
     NPC passes the race's facial-hair chance. Every PNAM is rewritten, so a miss drops any beard.
     beard_rule (Kinship.beard_rule): 'none' gives no beard (a child, or a quest copy without one
     when another copy has one); ('pick', i) gives a copy the i-th beard on from where its group's
-    roll lands, skipping the chance, so different vanilla beards get different furry ones."""
+    roll lands, skipping the chance, so different vanilla beards get different furry ones.
+    A design's facial_hair ('none' or a part) replaces all that, and its colour the colour's roll."""
     change.head_parts = list(appearance.base_parts[change.sex])
     candidates = appearance.facial_hair[change.sex]
-    if not candidates or beard_rule == 'none':
+    want = design.facial_hair if design is not None else None
+    colour = design.facial_hair_color if design is not None else None
+    part = None
+    if want == 'none':
+        if colour is not None:
+            problems.append('facial_hair_color with facial_hair "none"')
         return
-    if isinstance(beard_rule, tuple):
-        start = _stable_hash(f'{signature}:hair') % len(candidates)
-        part = candidates[(start + beard_rule[1]) % len(candidates)]
-    else:
-        chance = appearance.cfg.facial_hair_chance(change.sex)
-        if chance < 1.0 and (_stable_hash(f'{signature}:facial_hair_chance') % 1000) / 1000.0 >= chance:
+    if want is not None:
+        part = next((p for p in candidates if p.editor_id == want), None)
+        if part is None:
+            problems.append(f"facial_hair {want} isn't one of the race's {change.sex.lower()} facial hairs: "
+                            f"{', '.join(p.editor_id for p in candidates) or 'none'}")
             return
-        part = _pick(candidates, signature, 'hair')
+    elif candidates and beard_rule != 'none':
+        if isinstance(beard_rule, tuple):
+            start = _stable_hash(f'{signature}:hair') % len(candidates)
+            part = candidates[(start + beard_rule[1]) % len(candidates)]
+        else:
+            chance = appearance.cfg.facial_hair_chance(change.sex)
+            if chance >= 1.0 or (_stable_hash(f'{signature}:facial_hair_chance') % 1000) / 1000.0 < chance:
+                part = _pick(candidates, signature, 'hair')
+    if part is None:
+        if colour is not None:
+            problems.append("facial_hair_color, but it rolled no facial hair: set facial_hair too")
+        return
     change.head_parts.append(part)
     colors = appearance.beard_colors.get(part.editor_id)
-    if colors:
+    if colour is not None:
+        if colour not in (colors or []):
+            problems.append(f"facial_hair_color {colour} isn't one of {part.editor_id}'s colours: "
+                            f"{', '.join(colors or []) or 'none'}")
+        else:
+            change.facial_hair_color = colour
+    elif colors:
         change.facial_hair_color = _pick(colors, signature, 'hair_color')
 
 
-def _plan_tints(change, appearance, signature):
-    """One entry per configured layer that passes its probability; one layer per slot is all a slot holds."""
+def _plan_tints(change, appearance, signature, design=None, problems=None):
+    """One entry per configured layer that passes its probability; one layer per slot is all a slot holds.
+    A designed slot takes its option ('none': no layer), colour and intensity, and skips the chance."""
+    from fsftools.race_data import KIND_MODULATION, KIND_SIMPLE, group_entries
+    designed = design.tints if design is not None else {}
+    slots = [layer.slot for layer in appearance.cfg.tint_layers]
+    for slot in designed:
+        if slot not in slots:
+            problems.append(f"tints.{slot}: the race tints only {', '.join(slots)}")
     for i, layer in enumerate(appearance.cfg.tint_layers):
-        if layer.probability < 1.0:
-            if (_stable_hash(f'{signature}:tint_prob:{i}') % 1000) / 1000.0 >= layer.probability:
+        d = designed.get(layer.slot)
+        if d is None:
+            if layer.probability < 1.0:
+                if (_stable_hash(f'{signature}:tint_prob:{i}') % 1000) / 1000.0 >= layer.probability:
+                    continue
+            option = _pick(appearance.tints[layer.slot], signature, f'tint:{i}')
+            texture, name, intensity = option.texture, option.option, layer.intensity
+        elif d.option == 'none':
+            continue
+        else:
+            group = appearance.avm.get((KIND_SIMPLE, layer.slot))
+            entries = {k: v for k, v in (group_entries(group) if group is not None else {}).items() if v[0]}
+            if d.option not in entries:
+                problems.append(f"tints.{layer.slot}: no option {d.option}; it has {', '.join(sorted(entries))}")
                 continue
-        option = _pick(appearance.tints[layer.slot], signature, f'tint:{i}')
+            texture, name, intensity = entries[d.option][0], d.option, d.intensity or layer.intensity
         colors = appearance.colors.get(layer.slot)
-        color = _pick(colors, signature, f'tint_color:{i}') if colors else b'\0\0\0\0'
-        change.tints.append(TintEntry(layer.slot, option.option, option.texture, color, layer.intensity))
+        if d is not None and d.color is not None:
+            group = appearance.avm.get((KIND_MODULATION, layer.slot))
+            entries = group_entries(group) if group is not None else {}
+            if d.color not in entries:
+                problems.append(f"tints.{layer.slot}: no colour {d.color}; "
+                                f"it has {', '.join(sorted(entries)) or 'no colours (a full-colour slot)'}")
+                continue
+            color, color_name = entries[d.color][1], d.color
+        elif colors:
+            at = _stable_hash(f'{signature}:tint_color:{i}') % len(colors)     # as _pick
+            color, color_name = colors[at], appearance.color_names[layer.slot][at]
+        else:
+            color, color_name = b'\0\0\0\0', None
+        change.tints.append(TintEntry(layer.slot, name, texture, color, intensity, color_name))
 
 
 def roll_morph(rng: MorphRange, signature: str, key: str) -> Optional[float]:
@@ -167,12 +312,15 @@ def roll_morph(rng: MorphRange, signature: str, key: str) -> Optional[float]:
     return round(rng.min + v * (rng.max - rng.min), 3)
 
 
-def _plan_face(change, appearance, phenotype, signature):
+def _plan_face(change, appearance, phenotype, signature, design=None, problems=None):
     """The phenotype at full weight in every region, plus its rolled morph groups.
 
     FMRI stays at 1.0 as on the fox presets; only the vertex morphs vary. A blend adds keys from
     another phenotype of the same sex, scaled so a region's total never passes 1.0. The NPC's own
     phenotype is never scaled.
+
+    A design's morphs replace rolls key by key: a region name is the NPC's own phenotype's, a full
+    key another phenotype's blend; 0 removes the key. Rolled blends scale to fit beside them.
     """
     if phenotype is None:
         return
@@ -191,19 +339,48 @@ def _plan_face(change, appearance, phenotype, signature):
         value = roll_morph(rng, signature, f'{phenotype}_{region}')
         if value is not None:
             own[region] = value
-    change.morph_groups = {f'{phenotype}_{region}': value for region, value in own.items()}
 
     prefix = 'female_' if change.sex == 'FEMALE' else 'male_'
+    fixed: Dict[str, Dict[str, float]] = {}     # region -> designed blend keys
+    for key, value in (design.morphs if design is not None else {}).items():
+        if key.startswith(('male_', 'female_')):
+            region = key.rsplit('_', 1)[-1]
+            if not key.startswith(prefix) or key not in appearance.morph_keys:
+                problems.append(f"morphs.{key}: not a {prefix[:-1]} morph of the race")
+                continue
+            if key[:-len(region) - 1] != phenotype:
+                fixed.setdefault(region, {})[key] = value
+                continue
+        else:
+            region = key
+            if f'{phenotype}_{region}' not in appearance.morph_keys:
+                problems.append(f"morphs.{key}: {phenotype} has the regions {', '.join(appearance.regions)}")
+                continue
+        if value > 0:
+            own[region] = value
+        else:
+            own.pop(region, None)
+    change.morph_groups = {f'{phenotype}_{region}': value for region, value in own.items()}
+
     blends = {}
     for other, regions in (breed.blend if breed is not None else {}).items():
         if other == phenotype or not other.startswith(prefix):
             continue
         for region, rng in regions.items():
-            value = roll_morph(rng, signature, f'{other}_{region}')
+            key = f'{other}_{region}'
+            if key in fixed.get(region, {}):
+                continue
+            value = roll_morph(rng, signature, key)
             if value is not None:
-                blends.setdefault(region, []).append((f'{other}_{region}', value))
-    for region, rows in blends.items():
-        room = 1.0 - own.get(region, 0.0)
+                blends.setdefault(region, []).append((key, value))
+    for region in sorted(set(blends) | set(fixed)):
+        chosen = {k: v for k, v in fixed.get(region, {}).items() if v > 0}
+        room = 1.0 - own.get(region, 0.0) - sum(chosen.values())
+        if room < -1e-6:
+            problems.append(f"morphs: {region} adds up to {1.0 - room:.3f}; a region's total can't pass 1.0")
+            continue
+        change.morph_groups.update(chosen)
+        rows = blends.get(region, [])
         total = sum(value for _, value in rows)
         scale = room / total if total > room else 1.0
         for key, value in rows:

@@ -7,6 +7,13 @@ The tools have a home of their own: `sf_racecheck`, `sf_tintbake`, `uv_transfer`
 through `fsftools/deps.py`: the `PYNIFLY` environment variable, a development checkout, or the
 PyNifly extension installed in Blender. esplib comes from pip.
 
+- **Design an NPC's look in the scheme.** An `[npcs.<EditorID>]` table sets any of race, breed,
+  phenotype, skin tone, hair and facial hair and their colours, eye colour, tint layers and face morphs;
+  what it leaves out is rolled as before. `--show <EditorID>` prints the NPC's rolled look as a
+  table to paste in and edit. Names are checked against the race, and every mistake is listed with
+  the choices. Quest copies share a design. See `docs/Designing_NPCs.md`.
+- **Furrified children get FaceGen.** With `--facegen`, a child crashed the bake; it now bakes
+  from its race's default face.
 - **FormIDs are written the Starfield way.** A Starfield plugin numbers its masters by kind: full
   masters among themselves, its own records at the count of full masters, a small (light) master as
   `FE…` and a medium one as `FD…`. The tools wrote every master by its position, as Skyrim and
