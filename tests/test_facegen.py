@@ -75,7 +75,7 @@ def test_a_mask_with_no_colour_paints_black(world):
 
 
 def test_an_intensity_above_64_strengthens_the_layer(world):
-    """Above 64 there is no cap: the layer's alpha is multiplied past what the
+    """Above 64 (intensity 1.0) there is no cap: the layer's alpha is multiplied past what the
     texture paints, then clipped at opaque. Measured 2026-12-01 against the game's own bakes of 60
     vanilla NPCs: the best-fitting strength tracks INTV/64 up to 128 (88 -> 1.40, 128 -> 2.00;
     capped at 1, the INTV 128 layer is 12.6 levels off, uncapped 1.2)."""

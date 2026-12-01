@@ -12,14 +12,15 @@ PyNifly extension installed in Blender. esplib comes from pip.
   what it leaves out is rolled as before. `--show <EditorID>` prints the NPC's rolled look as a
   table to paste in and edit. Names are checked against the race, and every mistake is listed with
   the choices. Quest copies share a design. See `docs/Designing_NPCs.md`.
-- **Tint intensity runs 0.0-1.0,** like every other amount in the TOMLs, in both the race TOMLs'
-  `[[tint_layers]]` and the scheme's designs. 1.0 is the strongest the plugin stores (128);
-  vanilla's usual 64 is 0.5, which is still the default. A number on the old 1-128 scale is now an
-  error, so an `intensity = 64` needs changing to `0.5`.
-- **The FaceGen bake draws tints above 0.5 stronger.** It stopped at 0.5 (INTV 64), treating that
-  as full. The game's own bakes of vanilla NPCs show a higher intensity keeps pushing the layer
-  until it's opaque: 1.0 doubles the texture's opacity. Rebake with `--facegen` for NPCs with tints
-  above 0.5.
+- **Tint intensity is a multiplier on the layer's opacity,** in both the race TOMLs'
+  `[[tint_layers]]` and the scheme's designs, in place of the plugin's raw INTV (1-128). 1.0 lays
+  the layer on as its texture paints it (vanilla's usual INTV 64, and still the default); 0.5 is
+  half as strong; up to 2.0 (INTV 128) pushes it toward solid. A number on the old scale is now an
+  error, so an `intensity = 64` needs changing to `1.0`.
+- **The FaceGen bake draws tints above 1.0 stronger.** It stopped at INTV 64, treating that as the
+  most. The game's own bakes of vanilla NPCs show a higher intensity keeps pushing the layer until
+  it's opaque: 2.0 doubles the texture's opacity. Rebake with `--facegen` for NPCs with tints above
+  1.0.
 - **Furrified children get FaceGen.** With `--facegen`, a child crashed the bake; it now bakes
   from its race's default face.
 - **FormIDs are written the Starfield way.** A Starfield plugin numbers its masters by kind: full
