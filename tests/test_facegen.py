@@ -74,6 +74,23 @@ def test_a_mask_with_no_colour_paints_black(world):
     assert got[full].mean() < bare[full].mean() * 0.9, "darkened where the mask is strongest"
 
 
+def test_an_intensity_above_64_strengthens_the_layer(world):
+    """Above 64 there is no cap: the layer's alpha is multiplied past what the
+    texture paints, then clipped at opaque. Measured 2026-12-01 against the game's own bakes of 60
+    vanilla NPCs: the best-fitting strength tracks INTV/64 up to 128 (88 -> 1.40, 128 -> 2.00;
+    capped at 1, the INTV 128 layer is 12.6 levels off, uncapped 1.2)."""
+    mask = facegen._load(world['data'], DETAILS04, {})[..., 0]
+    bare = facegen.composite_face(world['data'], SK3, [], {}).astype(int)
+    half = facegen.composite_face(world['data'], SK3, [(DETAILS04, MOLES_LIGHT, 64)], {}).astype(int)
+    full = facegen.composite_face(world['data'], SK3, [(DETAILS04, MOLES_LIGHT, 128)], {}).astype(int)
+    partial = (mask > 0.1) & (mask < 0.4)
+    assert partial.sum() > 100
+    moved_half = np.abs(half - bare)[partial].mean()
+    moved_full = np.abs(full - bare)[partial].mean()
+    assert moved_full > moved_half * 1.5, (moved_half, moved_full)
+    assert np.abs(full - half)[mask == 0].max() <= 1, "untouched outside the mask"
+
+
 VANILLA_SCALP = r'textures\actors\human\faces\chargen\postblenddetails\scalp\croppedbang_cap_mask.dds'
 
 

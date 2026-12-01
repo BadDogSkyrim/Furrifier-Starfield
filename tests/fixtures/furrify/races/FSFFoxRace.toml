@@ -27,7 +27,7 @@ extra_parts_female = ["FSFCanine_Female_Tongue"]
 
 # -- Tint layers --
 # Each entry: slot, options (keys in the slot's Simple group), probability (1.0 = always),
-# intensity (0.0-1.0, default 0.5; 1.0 = the plugin's 128, 0.5 = 64, vanilla's commonest).
+# intensity (0.0-1.0, default 0.5 = vanilla's usual, the texture as painted; 1.0 doubles its opacity).
 # A slot with a Modulation group (the masks) gets a random colour from it; optional colors = [...]
 # narrows that to the listed keys.
 [[tint_layers]]

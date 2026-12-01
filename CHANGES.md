@@ -16,6 +16,10 @@ PyNifly extension installed in Blender. esplib comes from pip.
   `[[tint_layers]]` and the scheme's designs. 1.0 is the strongest the plugin stores (128);
   vanilla's usual 64 is 0.5, which is still the default. A number on the old 1-128 scale is now an
   error, so an `intensity = 64` needs changing to `0.5`.
+- **The FaceGen bake draws tints above 0.5 stronger.** It stopped at 0.5 (INTV 64), treating that
+  as full. The game's own bakes of vanilla NPCs show a higher intensity keeps pushing the layer
+  until it's opaque: 1.0 doubles the texture's opacity. Rebake with `--facegen` for NPCs with tints
+  above 0.5.
 - **Furrified children get FaceGen.** With `--facegen`, a child crashed the bake; it now bakes
   from its race's default face.
 - **FormIDs are written the Starfield way.** A Starfield plugin numbers its masters by kind: full

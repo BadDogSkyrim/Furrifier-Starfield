@@ -39,9 +39,17 @@ from fsftools import safe_write
 KIND_SIMPLE, KIND_COMPLEX = 1, 2
 FLT_MAX = b'\xff\xff\x7f\x7f'
 MIPS = 5                   # the CK writes 5 of a 1024 face's 11 levels
-# INTV at which a tint layer is laid on at full strength; 64 (the presets' usual) clamps to it. Measured
-# on the CK's bake of the hyena male preset, derm at INTV 53: strength 0.8406, i.e. 53/63, not 53/64.
+# INTV at which a tint layer is laid on as its texture paints it. Measured on the CK's bake of the
+# hyena male preset, derm at INTV 53: strength 0.8406, i.e. 53/63, not 53/64; at 64 (the presets'
+# usual) the CK lays the texture on exactly as painted (the 00005999/00003A09 fixtures).
 FULL_INTENSITY = 63
+
+
+def layer_strength(intensity: int) -> float:
+    """How strongly a tint layer at this INTV goes on: a multiplier on its alpha, which is then
+    clipped at opaque. Up to 64, INTV/63 capped at 1 (the CK's bakes above). Past 64 there's no cap:
+    vanilla's own bakes fit INTV/64 up to 128 (60 NPCs, 2026-12-01: 88 -> 1.40, 128 -> 2.00)."""
+    return min(1.0, intensity / FULL_INTENSITY) if intensity <= 64 else intensity / 64
 # The face maps' folder (under Textures) for a race without FCTP: HumanRace has none.
 DEFAULT_FCTP = r'actors\human\faces\chargen'
 
@@ -416,12 +424,12 @@ def composite_face(data_dir, base, layers: List[Tuple[str, bytes, int]], cache: 
     h, w = out.shape[:2]
     for path, color, intensity in layers:
         image = _sized(_load(data_dir, path, cache, assets, first), h, w)
-        strength = min(1.0, intensity / FULL_INTENSITY)
+        strength = layer_strength(intensity)
         if color != b'\0\0\0\0' or image.shape[-1] < 4:
-            alpha = image[..., :1] * strength
+            alpha = np.minimum(image[..., :1] * strength, 1.0)
             out = out * (1 - alpha) + np.array([color[3], color[2], color[1]], np.float32) / 255 * alpha
         else:
-            alpha = (image[..., 3:4] if image.shape[-1] == 4 else np.ones((h, w, 1), np.float32)) * strength
+            alpha = np.minimum((image[..., 3:4] if image.shape[-1] == 4 else np.ones((h, w, 1), np.float32)) * strength, 1.0)
             rgb = image[..., :3] if image.shape[-1] >= 3 else np.repeat(image[..., :1], 3, axis=-1)
             out = out * (1 - alpha) + _srgb_to_linear(rgb) * alpha
     return np.rint(_linear_to_srgb(out) * 255).astype(np.uint8)

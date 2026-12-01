@@ -53,9 +53,10 @@ your usual flags (`--keep-hair`) to see what your run makes. It takes more than 
 - **Hair and eye colour** are never rolled. An NPC keeps its own vanilla colours unless the
   design sets them.
 - **Tints:** only the slots the race TOML has `[[tint_layers]]` for. A designed tint ignores the
-  layer's chance. `intensity` runs 0.0 to 1.0, as in the race TOMLs: 1.0 is the strongest the
-  plugin stores (128), and vanilla's usual is 0.5. Without `intensity` it takes the layer's.
-  Without `color`, a mask slot's colour is rolled.
+  layer's chance. `intensity` runs 0.0 to 1.0, as in the race TOMLs. At 0.5, vanilla's usual,
+  the layer goes on as its texture paints it. Higher values push it further: 1.0 doubles the
+  texture's opacity, so any part painted half-opaque or more goes fully opaque. Without
+  `intensity` it takes the layer's. Without `color`, a mask slot's colour is rolled.
 - **Morphs:** a region's total can't pass 1.0. Rolled blends shrink to fit beside the values you
   set.
 
