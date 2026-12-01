@@ -1,0 +1,163 @@
+"""The hair stage's child hairs: ChildRace's hairs fitted to the child races' head.
+
+The snapshot's FSF.esm has no child races; the fixture adds them (sf_child_race) and lays that
+FSF.esm over the test view."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from fsftools.hair_stage import CHARGEN_LISTS, child_edid, race_list_edid  # noqa: E402
+from fsftools.race_data import FLAG_EXTRA_PART, FLAG_FEMALE, FLAG_MALE  # noqa: E402
+from tests import tt  # noqa: E402
+from tests.fsfdata import BUILTIN, RACES, SCHEME, game_data, with_kinds  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+CHILDREN = ['FSFFoxChildRace', 'FSFHyenaChildRace']
+HAIRS = ['Human_Child_Hair_Cropped', 'Human_Child_Hair_Ponytail_HairMesh']
+FITTED = [f'FSFCanine_{sex}_Child_Hair_{h}' for sex in ('Male', 'Female')
+          for h in ('Cropped', 'Ponytail_HairMesh', 'Ponytail_HairTie')]
+
+
+class R:
+    def __init__(self, edid):
+        self.editor_id = edid
+
+
+def test_child_hair_names():
+    assert child_edid('Human_Child_Hair_Bob', 'FSFCanine', 'FEMALE') == 'FSFCanine_Female_Child_Hair_Bob'
+    fox, hyena = R('FSFFoxChildRace'), R('FSFHyenaChildRace')
+    assert race_list_edid('FSFCanine', [fox, hyena], [fox, hyena], child=True) == 'FSFCanine_ChildHairRaces'
+    assert race_list_edid('FSFCanine', [fox], [fox, hyena], child=True) == \
+        'FSFCanine_ChildHairRaces_FSFFoxChildRace'
+
+
+def races_with(tmp: Path, include):
+    folder = tmp / 'races'
+    folder.mkdir(exist_ok=True)
+    for src in RACES.glob('*.toml'):
+        text = src.read_text(encoding='utf-8')
+        text = re.sub(r'"(\.\./[^"]+)"', lambda m, here=src.parent: f'"{(here / m.group(1)).resolve().as_posix()}"', text)
+        text += f'\n[hair]\ninclude = {list(include)!r}\n'.replace("'", '"')
+        (folder / src.name).write_text(text, encoding='utf-8')
+    return folder
+
+
+def with_children(tmp: Path) -> Path:
+    """The test view with an FSF.esm that has the child races."""
+    from esplib import Plugin
+
+    from fsftools.child_race import add_child_races, load_vanilla, specs_from_races
+    from fsftools.config import load_races
+    from fsftools.overlay import merged_view
+    over = tmp / 'over'
+    over.mkdir()
+    fsf = Plugin.load(game_data() / 'FSF.esm')
+    add_child_races(fsf, load_vanilla(game_data()), specs_from_races(load_races(RACES).values()))
+    fsf.save(over / 'FSF.esm')
+    return merged_view(game_data(), over, replaces=[], hide=[], where=tmp / 'view')
+
+
+def hair_only(data: Path, out: Path, races: Path, *extra):
+    cmd = [sys.executable, str(ROOT / 'sf_furrify.py'), '--data', str(data), '--plugin', 'FSF.esm',
+           '--out', str(out), '--scheme', str(SCHEME), '--builtin', str(BUILTIN), '--races', str(races),
+           '--assets', tt.SF_ASSETS, '--only', 'NoSuchNPC', '--hair-only', *extra]
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return proc.stdout
+
+
+def records(path: Path):
+    from esplib import Plugin
+    Plugin._load_string_tables = lambda self: None
+    p = with_kinds(Plugin.load(str(path)))
+    return p, {(r.signature, r.editor_id): r for r in p}
+
+
+def _text(sub) -> str:
+    return bytes(sub.data).rstrip(b'\0').decode()
+
+
+@pytest.fixture(scope='module')
+def fitted(tmp_path_factory):
+    if not Path(tt.SF_ASSETS).is_dir():
+        pytest.fail(f'asset folder missing: {tt.SF_ASSETS}')
+    tmp = tmp_path_factory.mktemp('childhair')
+    data, races, out = with_children(tmp), races_with(tmp, HAIRS), tmp / 'mod'
+    log = hair_only(data, out, races)
+    return data, races, out, log
+
+
+def test_child_hairs_are_fitted_once_per_sex(fitted):
+    _, _, out, log = fitted
+    assert '4 refitted' in log, log          # two hairs per sex; the tie comes with the ponytail
+    _, recs = records(out / 'FSFHair.esm')
+    assert {e for s, e in recs if s == 'HDPT'} == set(FITTED)
+
+
+def test_child_hairs_list_only_the_child_races(fitted):
+    _, _, out, _ = fitted
+    plugin, recs = records(out / 'FSFHair.esm')
+    races = recs[('FLST', 'FSFCanine_ChildHairRaces')]
+    from esplib import Plugin
+    fsf = Plugin.load(str(fitted[0] / 'FSF.esm'), only_signatures={'RACE'})
+    by = {int(r.form_id.value): r.editor_id for r in fsf}
+    assert sorted(by[int.from_bytes(bytes(s.data), 'little')] for s in races.get_subrecords('LNAM')) == CHILDREN
+    for edid in FITTED:
+        assert int.from_bytes(bytes(recs[('HDPT', edid)].get_subrecord('RNAM').data), 'little') == \
+            int(races.form_id.value)
+    assert ('FLST', 'FSFCanine_HairRaces') not in recs      # no adult hair was asked for
+
+
+def test_a_child_hair_carries_its_sex(fitted):
+    _, _, out, _ = fitted
+    _, recs = records(out / 'FSFHair.esm')
+    for edid in FITTED:
+        flags = bytes(recs[('HDPT', edid)].get_subrecord('DATA').data)[0]
+        sex = FLAG_MALE if '_Male_' in edid else FLAG_FEMALE
+        assert flags & (FLAG_MALE | FLAG_FEMALE) == sex, edid
+        assert bool(flags & FLAG_EXTRA_PART) == edid.endswith('HairTie'), edid
+
+
+def test_child_hairs_have_performance_morphs_only(fitted):
+    _, _, out, _ = fitted
+    _, recs = records(out / 'FSFHair.esm')
+    for edid in FITTED:
+        hdpt = recs[('HDPT', edid)]
+        model = _text(hdpt.get_subrecord('MODL'))
+        sex = 'Male' if '_Male_' in edid else 'Female'
+        assert model.lower().startswith(f'actors\\fsfcanine\\hair\\child\\{sex.lower()}\\'), model
+        assert (out / 'Meshes' / model.replace('\\', '/')).is_file(), model
+        mrph = recs[('MRPH', f'MORPH_{edid}')]
+        assert mrph.get_subrecord('TCMP') is None, edid
+        tmpp = mrph.get_subrecord('TMPP')
+        if tmpp is not None:                  # a part no key moves has none (the female's tie)
+            assert (out / _text(tmpp).replace('\\', '/') / 'morph.dat').is_file()
+    assert recs[('MRPH', 'MORPH_FSFCanine_Male_Child_Hair_Cropped')].get_subrecord('TMPP') is not None
+
+
+def test_child_hairs_are_not_chargen_options(fitted):
+    _, _, out, _ = fitted
+    _, recs = records(out / 'FSFHair.esm')
+    child_ids = {int(recs[('HDPT', e)].form_id.value) for e in FITTED}
+    for rec in recs.values():
+        if rec.signature == 'FLST' and int(rec.form_id.value) in CHARGEN_LISTS.values():
+            assert not {int.from_bytes(bytes(s.data), 'little') for s in rec.get_subrecords('LNAM')} & child_ids
+
+
+def test_a_rerun_fits_no_child_hair(fitted):
+    data, races, out, _ = fitted
+    before = (out / 'FSFHair.esm').read_bytes()
+    log = hair_only(data, out, races)
+    assert '0 refitted, 4 up to date' in log, log
+    assert (out / 'FSFHair.esm').read_bytes() == before
+
+
+def test_without_the_child_races_it_says_so(tmp_path):
+    log = hair_only(game_data(), tmp_path / 'mod', races_with(tmp_path, HAIRS), '--dry-run')
+    for child in CHILDREN:
+        assert f"{child} isn't in the load order" in log, log
+    assert 'child hairs' not in log
