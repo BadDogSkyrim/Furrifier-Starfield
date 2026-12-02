@@ -57,7 +57,7 @@ options = ["Complexion_All", "Complexion_EyeSpots", "Complexion_Muzzle", "Comple
 # the race. A region not listed isn't written, and that also matters for textures: a region's weight
 # picks its normal, rough and base colour maps, and with no key it gets <sex>_default's. So a key that
 # barely moves a vertex (Chin below) can still be doing real work. Each NPC rolls every key:
-#   chance  percent, default 100; a miss leaves the key unwritten
+#   chance  0-1, default 1.0 (always); a miss leaves the key unwritten
 #   min/max value range within 0-1, default 0-1
 #   skew    "even" (default), "low" (v*v) or "high" (1-(1-v)*(1-v)), as in the FO4 furrifier
 # A breed changes these with [breeds.morphs.<phenotype>], region by region. [breeds.blend.<phenotype>]

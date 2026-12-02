@@ -83,7 +83,7 @@ The recipe (TOML; relative paths are relative to the recipe file):
 
     [beards]                          # optional: a beard per variant, fitted to its head
     code = "b"
-    percent = 50                      # about how many variants have one: 100 all, 0 none.
+    chance = 0.5                      # about how many variants have one: 1 all, 0 none.
                                       # Leave it out when race_config sets facial_hair_<sex>:
                                       # that chance is used instead (0.7 -> 70)
     folder = "Beards"                 # under `heads`: <head>_<beard>[_thin|_overweight].nif
@@ -109,7 +109,7 @@ Names say what is in them: Crowd_Head_Fox_md1_sk2_d1c3e5 is head Crowd_Head_Fox_
 tone 2, option 1 of layer d, option 3 of layer c (0 = none), eye colour 5; a part painted
 "teeth" adds t<n>, the teeth option. With [beards] bRuff01 (or b0, none) follows; the beard
 doesn't change the texture, so the texture, material and nifs are named without it. Each variant gets one of its head's beards or none,
-`percent` of the time, picked stably by name.
+`chance` of the time, picked stably by name.
 
 Beards: a crowd head's jaw and chin are in its mesh, and nothing morphs a beard to fit, so each
 beard is exported per head and body type into `heads`\\Beards. Its colour comes from the AVM
@@ -175,7 +175,7 @@ RECIPE_KEYS = {
     'layers': {'slot', 'code', 'optional', 'files', 'colors', 'weights'},
     'eyes': {'code', 'weights'},
     'teeth': {'code', 'weights'},
-    'beards': {'code', 'percent', 'folder', 'colors'},
+    'beards': {'code', 'chance', 'folder', 'colors'},
     'tail': {'race', 'slot', 'nif'},
 }
 
@@ -199,6 +199,11 @@ def check_recipe_keys(r):
                                   + (f" -- did you mean {close[0]!r}?" if close else
                                      f"; known: {', '.join(sorted(known))}"))
 
+    if isinstance(r.get('beards'), dict) and 'percent' in r['beards']:
+        p = r['beards']['percent']
+        raise RecipeError(f"[beards] percent is now chance, from 0 to 1, like every chance in the "
+                          f"files: write chance = {p / 100:g}" if isinstance(p, (int, float)) else
+                          "[beards] percent is now chance, from 0 to 1")
     check(r, 'recipe', RECIPE_KEYS[''])
     for table in ('eyes', 'teeth', 'beards', 'tail'):
         if isinstance(r.get(table), dict):
@@ -238,7 +243,7 @@ def load_recipe(path, out=None):
         apply_race_beard_chance(r)
     if 'beards' in r:
         r['beards'].setdefault('code', 'b')
-        r['beards'].setdefault('percent', 50)
+        r['beards'].setdefault('chance', 0.5)
         r['beards'].setdefault('folder', 'Beards')
         check_beards_cfg(r['beards'])
     codes = [ly.get('code') for ly in r['layers']] + [r['eyes']['code']] +         ([r['teeth']['code']] if uses_teeth(r) else []) + \
@@ -411,58 +416,47 @@ def race_tail(R, plugins, r, simple):
 # --- the variants ---------------------------------------------------------------------------
 
 def apply_race_beard_chance(r):
-    """The race_config's facial_hair_<sex> (0-1), the furrifier's chance for individual NPCs, is the
-    crowd's too: it becomes [beards] percent. Set there, the recipe mustn't set percent as well, and
-    a chance above 0 needs a [beards] table to bake with. Unset, the recipe's percent stands."""
-    key = f"facial_hair_{r['sex']}"
-    with open(r['race_config'], 'rb') as f:
-        chance = tomllib.load(f).get('race', {}).get(key)
+    """The race_config's facial-hair chance for the recipe's sex (facial_hair, or facial_hair_<sex>
+    over it), the furrifier's chance for individual NPCs, is the crowd's too: it becomes [beards]
+    chance. Set there, the recipe mustn't set chance as well, and a chance above 0 needs a [beards]
+    table to bake with. Unset, the recipe's chance stands."""
+    chance = race_config(r['race_config']).facial_hair_set(r['sex'])
+    key = f"facial_hair (or facial_hair_{r['sex']})"
     if chance is None:
         return
-    if isinstance(chance, bool) or not isinstance(chance, (int, float)) or not 0 <= chance <= 1:
-        raise RecipeError(f"{r['race_config']}: {key} = {chance!r} must be a number from 0 to 1")
     if 'beards' not in r:
         if chance > 0:
             raise RecipeError(f"{r['race_config']} sets {key} = {chance}, but the recipe has no "
                               f"[beards] to bake them with")
         return
-    if 'percent' in r['beards']:
-        raise RecipeError(f"[beards] percent = {r['beards']['percent']}, but {r['race_config']} sets "
-                          f"{key} = {chance}: the chance is set in one place, so drop percent")
-    r['beards']['percent'] = round(chance * 100)
+    if 'chance' in r['beards']:
+        raise RecipeError(f"[beards] chance = {r['beards']['chance']}, but {r['race_config']} sets "
+                          f"{key} = {chance}: the chance is set in one place, so drop [beards] chance")
+    r['beards']['chance'] = chance
+
+
+def race_config(path):
+    """The furrifier's reading of a race TOML (fsftools.config), its mistakes as a RecipeError."""
+    from fsftools.config import _load_one_race
+    from fsftools.errors import FurrifyError
+    if not os.path.isfile(path):
+        raise RecipeError(f"race_config {path} isn't there")
+    try:
+        cfg = _load_one_race(path)
+    except FurrifyError as e:
+        raise RecipeError(f"race_config {e}") from None
+    if cfg.problems:
+        raise RecipeError(f"race_config {path}:\n  " + '\n  '.join(cfg.problems))
+    return cfg
 
 
 def race_breeds(path, sex):
     """[(breed name, crowd_heads globs, tones)] from the furrifier's race file, for `sex`.
 
-    The tones follow the furrifier's RaceConfig.tones_for: the breed's skin_tone_override_female
-    (female), its skin_tone_override, else the race's skin_tones_female (female) or skin_tones.
+    The tones are the furrifier's own (RaceConfig.tones_for), read the same way.
     Only breeds with crowd_heads, whatever their weight: a breed at 0 can be baked ahead."""
-    if not os.path.isfile(path):
-        raise RecipeError(f"race_config {path} isn't there")
-    try:
-        with open(path, 'rb') as f:
-            cfg = tomllib.load(f)
-    except tomllib.TOMLDecodeError as e:
-        raise RecipeError(f"race_config {path}: {e}") from None
-    race = cfg.get('race', {})
-    female = sex == 'female'
-    out = []
-    for b in cfg.get('breeds', []):
-        if not b.get('crowd_heads'):
-            continue
-        tones = None
-        if female:
-            tones = b.get('skin_tone_override_female')
-        if tones is None:
-            tones = b.get('skin_tone_override')
-        if tones is None and female:
-            tones = race.get('skin_tones_female')
-        if tones is None:
-            tones = race.get('skin_tones')
-        if tones is None:
-            raise RecipeError(f"{path}: breed {b.get('name')} has no tones, and the race no skin_tones")
-        out.append((b.get('name', '?'), list(b['crowd_heads']), list(tones)))
+    cfg = race_config(path)
+    out = [(b.name, list(b.crowd_heads), list(cfg.tones_for(sex, b))) for b in cfg.breeds if b.crowd_heads]
     if not out:
         raise RecipeError(f"{path}: no breed has crowd_heads")
     return out
@@ -720,10 +714,10 @@ def uses_teeth(r):
 
 
 def check_beards_cfg(cfg):
-    """[beards] percent is a whole number 0..100: 100 every variant has a beard, 0 none does."""
-    p = cfg.get('percent')
-    if isinstance(p, bool) or not isinstance(p, int) or not 0 <= p <= 100:
-        raise RecipeError(f"[beards] percent must be a whole number from 0 to 100, not {p!r}")
+    """[beards] chance is 0..1: 1 every variant has a beard, 0 none does."""
+    p = cfg.get('chance')
+    if isinstance(p, bool) or not isinstance(p, (int, float)) or not 0 <= p <= 1:
+        raise RecipeError(f"[beards] chance must be from 0 to 1, not {p!r}")
 
 
 def _unit(seed, tag, name):
@@ -735,7 +729,7 @@ def _unit(seed, tag, name):
 def beard_choice(r, stem, bodies, beards, base):
     """The variant `base`'s beard: (code, beard name or None, {body suffix: nif}).
 
-    With [beards], about `percent` of a head's variants get one of its fitted beards -- 100 all,
+    With [beards], about `chance` of a head's variants get one of its fitted beards -- 1 all,
     0 none -- picked stably from the base name, so the same recipe gives the same beards."""
     cfg = r.get('beards')
     if cfg is None:
@@ -747,7 +741,7 @@ def beard_choice(r, stem, bodies, beards, base):
             raise RecipeError(f"{stem}'s beard {beard} has no {', '.join(missing)} nif; a beard "
                               f"is fitted per body type")
     seed = r.get('seed', 1)
-    if not mine or _unit(seed, 'beard', base) >= cfg['percent'] / 100:
+    if not mine or _unit(seed, 'beard', base) >= cfg['chance']:
         return cfg['code'] + '0', None, {}
     beard, nifs = mine[int(_unit(seed, 'which', base) * len(mine))]
     return cfg['code'] + beard, beard, nifs
@@ -758,7 +752,7 @@ def variant_space(r, opts, heads, beards=None, log=print):
 
     `beards` is find_beards(): with a [beards] table each variant also gets a beard or none
     (beard_choice). The beard doesn't change the texture, so 'base' -- the name without the
-    beard -- names the baked texture, material and nifs. At percent 100 a head with no beard
+    beard -- names the baked texture, material and nifs. At chance 1 a head with no beard
     fitted is left out, with a warning to `log`; none left at all is an error."""
     tones = r.get('tones', list(range(len(opts.tones))))
     bad = [t for t in tones if not 0 <= t < len(opts.tones)]
@@ -786,7 +780,7 @@ def variant_space(r, opts, heads, beards=None, log=print):
     cfg = r.get('beards')
     skipped = []
     for stem, bodies in group_heads(heads).items():
-        if cfg is not None and cfg['percent'] >= 100 and not (beards or {}).get(stem):
+        if cfg is not None and cfg['chance'] >= 1 and not (beards or {}).get(stem):
             skipped.append(stem)
             continue
         head = bodies.get('', next(iter(bodies.values())))      # the average, if there is one
@@ -834,9 +828,9 @@ def variant_space(r, opts, heads, beards=None, log=print):
     if skipped:
         if not out:
             raise RecipeError(f"no head has a beard in {cfg['folder']}, and the recipe gives "
-                              f"every variant one (percent = 100)")
+                              f"every variant one (chance = 1)")
         log(f"WARNING: left out {', '.join(skipped)}: no beard in {cfg['folder']}, and the "
-            f"recipe gives every variant one (percent = 100)")
+            f"recipe gives every variant one (chance = 1)")
     return out
 
 

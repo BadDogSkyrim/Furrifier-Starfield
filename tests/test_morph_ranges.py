@@ -18,9 +18,9 @@ MARKER = '# -- Morph ranges --'
 
 BASE = """
 [morph_defaults.male_fox_md1]
-Ears = { chance = 100, min = 0.2, max = 0.4 }
+Ears = { chance = 1.0, min = 0.2, max = 0.4 }
 Nose = { chance = 0, min = 0.0, max = 1.0 }
-Neck = { chance = 100, min = 0.1, max = 0.9, skew = "low" }
+Neck = { chance = 1.0, min = 0.1, max = 0.9, skew = "low" }
 
 [morph_defaults.female_fox_md1]
 Ears = { min = 0.6, max = 0.7 }
@@ -119,7 +119,7 @@ def test_changing_one_range_changes_only_that_key(tmp_path):
 def test_breed_overrides_only_what_it_lists(tmp_path):
     section = BASE + BREED + """
 [breeds.morphs.male_fox_md1]
-Ears = { chance = 100, min = 0.8, max = 0.9 }
+Ears = { chance = 1.0, min = 0.8, max = 0.9 }
 """
     npcs, _ = built(tmp_path, 'a', section)
     for edid, (is_female, morphs) in npcs.items():
@@ -193,10 +193,10 @@ def test_skew_matches_the_fo4_furrifier():
 
 
 def test_chance_is_honoured():
-    hits = [roll_morph(MorphRange(chance=25), f'npc{i}', 'k') is not None for i in range(4000)]
+    hits = [roll_morph(MorphRange(chance=0.25), f'npc{i}', 'k') is not None for i in range(4000)]
     assert abs(sum(hits) / 4000 - 0.25) < 0.03
     assert all(roll_morph(MorphRange(chance=0), f'npc{i}', 'k') is None for i in range(200))
-    assert all(roll_morph(MorphRange(chance=100), f'npc{i}', 'k') is not None for i in range(200))
+    assert all(roll_morph(MorphRange(chance=1.0), f'npc{i}', 'k') is not None for i in range(200))
 
 
 def test_shipped_config_writes_only_race_keys(tmp_path):

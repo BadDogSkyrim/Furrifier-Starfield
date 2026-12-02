@@ -83,9 +83,10 @@ class RaceAssigner:
         # Pinned? Before the parent: a child's own pin (or design) wins over its parent's race.
         if npc_editorid in self.scheme.npc_assignments:
             race_edid = self.scheme.npc_assignments[npc_editorid]
-            breed = self._pick_breed(npc_editorid, race_edid)
             self.why[npc_editorid] = 'pinned'
-            return (race_edid, breed)
+            if race_edid == '_HUMAN':
+                return None
+            return (race_edid, self._pick_breed(npc_editorid, race_edid))
 
         if kin is not None and npc_editorid in kin.parent:
             parent, how = kin.parent[npc_editorid]

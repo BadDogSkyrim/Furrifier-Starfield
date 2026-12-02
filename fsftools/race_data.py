@@ -158,8 +158,8 @@ class RaceAppearance:
             for sex in parts:
                 if _part_flags(hdpt) & sex_flag(sex):
                     parts[sex].append(hdpt)
-        for sex, edids in (('MALE', self.cfg.extra_parts_male), ('FEMALE', self.cfg.extra_parts_female)):
-            for edid in edids:
+        for sex in ('MALE', 'FEMALE'):
+            for edid in self.cfg.extra_parts_for(sex):
                 hdpt = plugins.get_record_by_edid('HDPT', edid)
                 if hdpt is None:
                     self.problems.append(f"extra part {edid} is not an HDPT")
@@ -188,9 +188,9 @@ class RaceAppearance:
         for parts in out.values():
             parts.sort(key=lambda h: h.editor_id)
         for sex, parts in out.items():
-            chance = self.cfg.facial_hair_female if sex == 'FEMALE' else self.cfg.facial_hair_male
+            chance = self.cfg.facial_hair_set(sex)
             if chance and not parts:
-                self.problems.append(f"facial_hair_{sex.lower()} = {chance}, but no {sex.lower()} "
+                self.problems.append(f"facial_hair_{sex.lower()} (or facial_hair) = {chance}, but no {sex.lower()} "
                                      f"facial-hair part in {self.cfg.plugin} lists this race in its RNAM")
         return out
 

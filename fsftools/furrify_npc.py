@@ -303,7 +303,7 @@ def roll_morph(rng: MorphRange, signature: str, key: str) -> Optional[float]:
 
     Each key hashes on its own, so changing one range leaves every other value alone.
     """
-    if _stable_hash(f'{signature}:morph_chance:{key}') % 100 >= rng.chance:
+    if rng.chance < 1.0 and (_stable_hash(f'{signature}:morph_chance:{key}') % 1000) / 1000.0 >= rng.chance:
         return None
     v = (_stable_hash(f'{signature}:morph_value:{key}') % 1000000) / 1000000.0
     if rng.skew == 'low':

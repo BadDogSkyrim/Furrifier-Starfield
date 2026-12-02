@@ -22,6 +22,7 @@ from pathlib import Path
 from fsftools.classify import Classifier
 from fsftools.probability import RaceAssigner
 from fsftools.config import load_scheme, load_builtin, load_races
+from fsftools.errors import FurrifyError
 from fsftools.plugin_loader import (discover_data_dir, load_order_for_plugin,
                            load_full_order, load_plugins, npc_sex)
 from fsftools.crowd_builder import (CrowdError, RETIRED_PLUGIN, add_crowd, check_beard_colors,
@@ -160,6 +161,14 @@ def run(args):
         return 2
     builtin = load_builtin(args.builtin)
     races = load_races(args.races)
+    # Every mistake in the files, listed at once, before anything is loaded.
+    from fsftools.classify import DEFAULT_CLASS
+    from fsftools.config import check_names
+    problems = [f"{r.path.name}: {p}" for r in races.values() for p in r.problems]
+    problems += [f"{args.scheme.name}: {p}" for p in
+                 check_names(scheme, races, {rule.class_name for rule in builtin.rules} | {DEFAULT_CLASS})]
+    if problems:
+        raise FurrifyError("the configuration has mistakes:\n  " + '\n  '.join(problems))
 
     print(f"Scheme: {len(scheme.class_probabilities)} classes, "
           f"{len(scheme.npc_assignments)} pinned NPCs")

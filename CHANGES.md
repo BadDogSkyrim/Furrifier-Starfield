@@ -97,6 +97,26 @@ PyNifly extension installed in Blender. esplib comes from pip.
   how many hairs had none. The FaceGen bake reads the fitted hair from the output folder, so it
   needn't be deployed first.
 
+- **The race TOMLs and the scheme are checked at startup, every mistake listed at once**, before
+  the load order is read. An unknown key or table names itself and the keys that exist (a morph
+  range under `[race]` says where it belongs; `skin_tone` asks if you meant `skin_tones`). A
+  missing key or a value of the wrong kind is named. The scheme's names are checked too: a race in
+  `[proportions]`, `[[class_probabilities]]` or a pin with no race TOML, a class builtin.toml
+  doesn't make, a design on an NPC `exclude_npcs` leaves alone. Both FSF's hyena and wolf TOMLs
+  had a stray `Ears = ...` under `[race]` that never did anything.
+- **Per-sex settings follow one rule: `X` serves both sexes, `X_male` or `X_female` overrides
+  it.** New are `skin_tones_male`, `extra_parts` and `facial_hair` (both sexes), and a breed's
+  `skin_tone_override_male`. The old keys keep working.
+- **Every chance is 0-1.** A morph range's `chance` was a percent (default 100): now 0-1 (default
+  1.0), and a value over 1 is an error that says what to write. sf_tintbake's `[beards] percent`
+  is now `chance`, 0-1, and it reads the race TOML through the furrifier, so its tones and beard
+  chance follow the same rules.
+- **A breed's phenotypes can be a table**, `phenotypes_male = { male_wolf_md1 = 50,
+  male_wolf_md2 = 50 }`, like every other set of weights. The list of pairs still works.
+- **`tint_plugin` may be a path relative to the race TOML**, like `crowd_manifests`.
+- **`[exclude] npcs = [...]`** works anywhere in the scheme. `exclude_npcs` still works above the
+  first table; below one, TOML files it under that table, and that's now an error saying so.
+- **`_HUMAN` as a pin** keeps an NPC human anywhere, not only inside a family.
 - **A mistake in the files stops the furrifier with one `ERROR:` line**, not a Python traceback:
   a race TOML that doesn't parse (now named), a file that isn't there, texconv missing. `--verbose`
   adds the traceback.

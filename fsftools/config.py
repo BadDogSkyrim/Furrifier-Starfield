@@ -117,33 +117,97 @@ class SchemeConfig:
     # npc_editorid -> the parts of its look set by hand; a design's race is also a pin
 
 
+SCHEME_KEYS = {'exclude_npcs', 'exclude', 'proportions', 'class_probabilities', 'npc_assignments',
+               'families', 'aliases', 'parents', 'npcs'}
+HUMAN = '_HUMAN'      # in weights and pins: leave the NPC a vanilla human
+
+
+def _weights(table, where: str, problems: List[str]) -> Dict[str, int]:
+    """{race: weight} from a weights table: whole numbers from 0."""
+    out = {}
+    for race, value in table.items():
+        if race == 'exclude_npcs':
+            problems.append(f"{where}: exclude_npcs is inside this table, so TOML reads it as a race. "
+                            f"Move it above the first [table], or use [exclude] npcs = [...]")
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            problems.append(f"{where}: {race} = {value!r} must be a weight, a number from 0")
+            continue
+        out[race] = int(value)
+    return out
+
+
 def load_scheme(path: Path) -> SchemeConfig:
-    """Load scheme.toml — user-editable probabilities and assignments."""
-    with open(path, 'rb') as f:
-        raw = tomllib.load(f)
+    """Load scheme.toml — user-editable probabilities and assignments. Every mistake in its shape
+    is listed in one FurrifyError. Names are checked against the races later (check_names)."""
+    try:
+        with open(path, 'rb') as f:
+            raw = tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        raise FurrifyError(f"{path}: {e}") from None
 
-    cfg = SchemeConfig()
+    cfg, problems = SchemeConfig(), []
+    unknown = sorted(set(raw) - SCHEME_KEYS)
+    if unknown:
+        problems.append(f"unknown {'table' if any(isinstance(raw[k], dict) for k in unknown) else 'key'} "
+                        f"{', '.join(unknown)}; the scheme has {', '.join(sorted(SCHEME_KEYS))}")
 
-    cfg.proportions = {k: int(v) for k, v in raw.get('proportions', {}).items()}
-
-    # class_probabilities: list of tables -> dict keyed by class name
+    cfg.proportions = _weights(raw.get('proportions', {}), '[proportions]', problems)
     for entry in raw.get('class_probabilities', []):
-        cls = entry.pop('class')
-        cfg.class_probabilities[cls] = {k: int(v) for k, v in entry.items()}
+        cls = entry.get('class')
+        if not isinstance(cls, str) or not cls:
+            problems.append(f"[[class_probabilities]] {entry}: needs class = \"CLASS_...\"")
+            continue
+        cfg.class_probabilities[cls] = _weights({k: v for k, v in entry.items() if k != 'class'},
+                                                f"[[class_probabilities]] {cls}", problems)
 
     cfg.npc_assignments = dict(raw.get('npc_assignments', {}))
     cfg.families = {k: list(v) for k, v in raw.get('families', {}).items()}
     cfg.aliases = {k: list(v) for k, v in raw.get('aliases', {}).items()}
-    cfg.exclude_npcs = list(raw.get('exclude_npcs', []))
+    exclude = raw.get('exclude', {})
+    unknown = set(exclude) - {'npcs'}
+    if unknown:
+        problems.append(f"[exclude]: unknown key {', '.join(sorted(unknown))}; it has npcs = [...]")
+    cfg.exclude_npcs = list(raw.get('exclude_npcs', [])) + list(exclude.get('npcs', []))
     cfg.parents = dict(raw.get('parents', {}))
     for edid, table in raw.get('npcs', {}).items():
-        design = cfg.npcs[edid] = _design(edid, table)
+        try:
+            design = cfg.npcs[edid] = _design(edid, table)
+        except ValueError as e:
+            problems.append(str(e))
+            continue
         if design.race is not None:
             if edid in cfg.npc_assignments:
-                raise ValueError(f"{edid} has a race in both [npc_assignments] and [npcs.{edid}]: keep one")
+                problems.append(f"{edid} has a race in both [npc_assignments] and [npcs.{edid}]: keep one")
             cfg.npc_assignments[edid] = design.race
 
+    if problems:
+        raise FurrifyError(f"{path}:\n  " + '\n  '.join(problems))
     return cfg
+
+
+def check_names(scheme: SchemeConfig, races: Dict[str, 'RaceConfig'], classes) -> List[str]:
+    """The scheme's names against what they name: races in the weights and pins are race TOMLs
+    (or _HUMAN), classes are builtin.toml's, and a designed NPC isn't excluded."""
+    problems = []
+    known = set(races) | {HUMAN}
+    have = f"the races are {', '.join(sorted(races)) or 'none'} (and {HUMAN})"
+
+    def race_names(names, where):
+        for name in names:
+            if name not in known:
+                problems.append(f"{where}: {name} isn't a race TOML's editorid; {have}")
+    race_names(scheme.proportions, '[proportions]')
+    for cls, weights in scheme.class_probabilities.items():
+        if cls not in classes:
+            problems.append(f"[[class_probabilities]] {cls} isn't a class builtin.toml makes; "
+                            f"they are {', '.join(sorted(classes))}")
+        race_names(weights, f"[[class_probabilities]] {cls}")
+    for edid, name in scheme.npc_assignments.items():
+        race_names([name], f"{edid}'s race")
+    for edid in sorted(set(scheme.npcs) & set(scheme.exclude_npcs)):
+        problems.append(f"[npcs.{edid}] designs an NPC exclude_npcs leaves alone: drop one or the other")
+    return problems
 
 
 # ── builtin.toml ────────────────────────────────────────────────────────────
@@ -204,7 +268,7 @@ SKEWS = ('even', 'low', 'high')    # as FFO's EVEN, SKEW0, SKEW1
 @dataclass
 class MorphRange:
     """How one morph key is rolled for an NPC."""
-    chance: float = 100     # percent; a miss leaves the key unwritten
+    chance: float = 1.0     # 0-1; a miss leaves the key unwritten
     min: float = 0.0
     max: float = 1.0
     skew: str = 'even'
@@ -215,9 +279,12 @@ class BreedDef:
     """A breed sub-variant within a race (e.g. red_fox, arctic_fox)."""
     name: str
     weight: int = 50
+    # Each sex's tones: skin_tone_override serves both, the _male/_female one overrides it.
     skin_tone_override: Optional[List[int]] = None
-    skin_tone_override_female: Optional[List[int]] = None    # else skin_tone_override serves both
-    # Per-sex phenotype lists: [["male_fox_md1", 50], ["male_fox_md2", 50]]
+    skin_tone_override_male: Optional[List[int]] = None
+    skin_tone_override_female: Optional[List[int]] = None
+    # Per-sex phenotype lists: [["male_fox_md1", 50], ["male_fox_md2", 50]]. The TOML may give a
+    # table instead: { male_fox_md1 = 50, male_fox_md2 = 50 }.
     phenotypes_male: Optional[List[List]] = None
     phenotypes_female: Optional[List[List]] = None
     # {phenotype: {region: range}}. morphs override the race's defaults region by region; blend adds
@@ -227,9 +294,17 @@ class BreedDef:
     crowd_heads: List[str] = field(default_factory=list)    # globs on crowd variant names
 
 
+def _for_sex(both, male, female, sex: str):
+    """The per-sex rule of the race TOMLs: X serves both sexes, X_male or X_female overrides it."""
+    own = female if sex.upper() == 'FEMALE' else male
+    return both if own is None else own
+
+
 @dataclass
 class RaceConfig:
-    """Per-race definition loaded from races/<race>.toml."""
+    """Per-race definition loaded from races/<race>.toml.
+
+    Per-sex settings follow one rule: X serves both sexes, X_male or X_female overrides it for one."""
     editorid: str
     plugin: str
     crowd_race_editorid: Optional[str] = None
@@ -238,10 +313,13 @@ class RaceConfig:
     crowd_manifests: List[str] = field(default_factory=list)    # sf_tintbake's, one per sex
     tint_plugin: Optional[str] = None    # holds the race's tint groups; read, never a master
     skin_tones: List[int] = field(default_factory=lambda: [0])    # breeds may narrow this
-    skin_tones_female: Optional[List[int]] = None                 # else skin_tones serves both
-    extra_parts_male: List[str] = field(default_factory=list)     # parts not in RACE HEAD
-    extra_parts_female: List[str] = field(default_factory=list)
+    skin_tones_male: Optional[List[int]] = None
+    skin_tones_female: Optional[List[int]] = None
+    extra_parts: List[str] = field(default_factory=list)     # parts not in RACE HEAD
+    extra_parts_male: Optional[List[str]] = None
+    extra_parts_female: Optional[List[str]] = None
     # Chance (0-1) an NPC gets a facial-hair part. None means unset: always, if the race has any.
+    facial_hair: Optional[float] = None
     facial_hair_male: Optional[float] = None
     facial_hair_female: Optional[float] = None
     hair_include: List[str] = field(default_factory=list)   # source hair EditorIDs/globs; empty = all
@@ -251,40 +329,143 @@ class RaceConfig:
     tint_layers: List[TintLayerDef] = field(default_factory=list)
     morph_defaults: Dict[str, Dict[str, MorphRange]] = field(default_factory=dict)
     breeds: List[BreedDef] = field(default_factory=list)
-    problems: List[str] = field(default_factory=list)    # reported at startup by RaceAppearance
+    problems: List[str] = field(default_factory=list)    # stop the run at startup
+    path: Optional[Path] = None                          # the TOML it came from
 
     def tones_for(self, sex: str, breed: Optional['BreedDef'] = None) -> List[int]:
         """The skin tones an NPC of this sex and breed can have. Sex in either case."""
-        female = sex.upper() == 'FEMALE'
         if breed is not None:
-            if female and breed.skin_tone_override_female is not None:
-                return breed.skin_tone_override_female
-            if breed.skin_tone_override is not None:
-                return breed.skin_tone_override
-        if female and self.skin_tones_female is not None:
-            return self.skin_tones_female
-        return self.skin_tones
+            tones = _for_sex(breed.skin_tone_override, breed.skin_tone_override_male,
+                             breed.skin_tone_override_female, sex)
+            if tones is not None:
+                return tones
+        return _for_sex(self.skin_tones, self.skin_tones_male, self.skin_tones_female, sex)
+
+    def extra_parts_for(self, sex: str) -> List[str]:
+        return _for_sex(self.extra_parts, self.extra_parts_male, self.extra_parts_female, sex)
+
+    def facial_hair_set(self, sex: str) -> Optional[float]:
+        """The facial-hair chance this race's TOML gives the sex, or None when it gives none."""
+        return _for_sex(self.facial_hair, self.facial_hair_male, self.facial_hair_female, sex)
 
     def facial_hair_chance(self, sex: str) -> float:
-        """The chance an NPC of this sex gets a facial-hair part. Sex in either case."""
-        chance = self.facial_hair_female if sex.upper() == 'FEMALE' else self.facial_hair_male
+        """The chance an NPC of this sex gets a facial-hair part (unset: always). Sex in either case."""
+        chance = self.facial_hair_set(sex)
         return 1.0 if chance is None else chance
+
+
+# ----- checking a value's shape ------------------------------------------------------------------
+
+def _is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _chance(v) -> Optional[str]:
+    return None if _is_number(v) and 0 <= v <= 1 else 'must be a chance from 0 to 1 (1.0 = always)'
+
+
+def _name(v) -> Optional[str]:
+    return None if isinstance(v, str) and v else 'must be a name'
+
+
+def _names(v) -> Optional[str]:
+    return None if isinstance(v, list) and all(isinstance(x, str) and x for x in v) else 'must be a list of names'
+
+
+def _tones(v) -> Optional[str]:
+    ok = isinstance(v, list) and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in v)
+    return None if ok else 'must be a list of skin tone numbers, counted from 0'
+
+
+def _weight(v) -> Optional[str]:
+    return None if _is_number(v) and v >= 0 else 'must be a weight, a number from 0'
+
+
+def _table(v) -> Optional[str]:
+    return None if isinstance(v, dict) else 'must be a table'
+
+
+RACE_TABLES = {'race', 'hair', 'tint_layers', 'morph_defaults', 'breeds'}
+RACE_KEYS = {
+    'editorid': _name, 'plugin': _name, 'crowd_race_editorid': _name, 'child_race_editorid': _name,
+    'child_skin_editorid': _name, 'crowd_manifests': _names, 'tint_plugin': _name,
+    'skin_tones': _tones, 'skin_tones_male': _tones, 'skin_tones_female': _tones,
+    'extra_parts': _names, 'extra_parts_male': _names, 'extra_parts_female': _names,
+    'facial_hair': _chance, 'facial_hair_male': _chance, 'facial_hair_female': _chance,
+}
+HAIR_KEYS = {'include': _names, 'exclude': _names, 'crowd_include': _names, 'crowd_exclude': _names}
+TINT_KEYS = {'slot': _name, 'probability': _chance, 'options': _names, 'colors': _names,
+             'intensity': lambda v: None}          # checked by tint_intv, with its own message
+BREED_KEYS = {'name': _name, 'weight': _weight, 'crowd_heads': _names,
+              'skin_tone_override': _tones, 'skin_tone_override_male': _tones,
+              'skin_tone_override_female': _tones,
+              'phenotypes_male': lambda v: None, 'phenotypes_female': lambda v: None,  # _phenotypes
+              'morphs': _table, 'blend': _table}
+
+
+def _check(table, keys: dict, where: str, problems: List[str]) -> dict:
+    """The table's known keys whose values have the right shape. Every unknown key and every value
+    of the wrong shape is a problem naming it."""
+    if not isinstance(table, dict):
+        problems.append(f"{where} must be a table")
+        return {}
+    out = {}
+    for key, value in table.items():
+        if key not in keys:
+            hint = ''
+            if isinstance(value, dict) and set(value) & {'min', 'max', 'chance', 'skew'}:
+                hint = ' A morph range goes under [morph_defaults.<phenotype>] or [breeds.morphs.<phenotype>].'
+            elif key.rstrip('s') + 's' in keys or key + 's' in keys:
+                hint = f" Did you mean {key + 's' if key + 's' in keys else key.rstrip('s') + 's'}?"
+            problems.append(f"{where}: unknown key {key}.{hint} The keys are {', '.join(sorted(keys))}")
+            continue
+        wrong = keys[key](value)
+        if wrong:
+            problems.append(f"{where} {key} = {value!r} {wrong}")
+            continue
+        out[key] = value
+    return out
+
+
+def _phenotypes(value, where: str, problems: List[str]) -> Optional[List[List]]:
+    """A breed's phenotype weights, as [[name, weight], ...] from that list or a { name = weight } table."""
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        value = [[k, v] for k, v in value.items()]
+    if not (isinstance(value, list) and all(isinstance(p, list) and len(p) == 2 and isinstance(p[0], str)
+                                            and _is_number(p[1]) for p in value)):
+        problems.append(f"{where} must be {{ phenotype = weight, ... }} or [[\"phenotype\", weight], ...]")
+        return None
+    return [list(p) for p in value]
 
 
 def _morph_table(raw, where: str, problems: List[str]) -> Dict[str, Dict[str, MorphRange]]:
     """Read {phenotype: {region: {chance, min, max, skew}}}, noting anything out of bounds."""
     table = {}
+    if not isinstance(raw, dict):
+        problems.append(f"{where} must be a table of phenotypes")
+        return table
     for phenotype, regions in raw.items():
         table[phenotype] = {}
+        if not isinstance(regions, dict):
+            problems.append(f"{where}.{phenotype} must be a table of regions")
+            continue
         for region, spec in regions.items():
             who = f"{where} {phenotype}_{region}"
+            if not isinstance(spec, dict):
+                problems.append(f"{who} must be {{ min = ..., max = ... }}")
+                continue
             unknown = set(spec) - {'chance', 'min', 'max', 'skew'}
             if unknown:
-                problems.append(f"{who}: unknown setting {sorted(unknown)}")
+                problems.append(f"{who}: unknown setting {sorted(unknown)}; the settings are chance, min, max, skew")
                 continue
             rng = MorphRange(**spec)
-            if not 0 <= rng.chance <= 100:
-                problems.append(f"{who}: chance {rng.chance} is outside 0-100")
+            if _is_number(rng.chance) and 1 < rng.chance <= 100:
+                problems.append(f"{who}: chance = {rng.chance} is a percent; chances are 0-1 now, so "
+                                f"write chance = {rng.chance / 100:g}")
+            elif not (_is_number(rng.chance) and 0 <= rng.chance <= 1):
+                problems.append(f"{who}: chance = {rng.chance!r} must be a chance from 0 to 1")
             if not (0 <= rng.min <= 1 and 0 <= rng.max <= 1):
                 problems.append(f"{who}: min {rng.min} and max {rng.max} must be within 0-1")
             elif rng.min > rng.max:
@@ -296,14 +477,24 @@ def _morph_table(raw, where: str, problems: List[str]) -> Dict[str, Dict[str, Mo
 
 
 def _load_one_race(path: Path) -> RaceConfig:
-    """Load a single race TOML file."""
+    """Load a single race TOML file. Mistakes in it go to the config's problems, every one, so a
+    run can list them all at once; a file with no editorid or plugin can't stand for a race at all
+    and stops here."""
+    path = Path(path)
     try:
         with open(path, 'rb') as f:
             raw = tomllib.load(f)
     except tomllib.TOMLDecodeError as e:
         raise FurrifyError(f"{path}: {e}") from None
-
-    r = raw['race']
+    problems: List[str] = []
+    for key in sorted(set(raw) - RACE_TABLES):
+        problems.append(f"unknown table {key}; a race TOML has {', '.join(sorted(RACE_TABLES))}")
+    r = _check(raw.get('race', {}), RACE_KEYS, '[race]', problems)
+    missing = [k for k in ('editorid', 'plugin') if k not in r]
+    if missing:
+        raise FurrifyError(f"{path}: [race] needs {' and '.join(missing)}"
+                           + (':\n  ' + '\n  '.join(problems) if problems else ''))
+    hair = _check(raw.get('hair', {}), HAIR_KEYS, '[hair]', problems)
     cfg = RaceConfig(
         editorid=r['editorid'],
         plugin=r['plugin'],
@@ -311,68 +502,85 @@ def _load_one_race(path: Path) -> RaceConfig:
         child_race_editorid=r.get('child_race_editorid'),
         child_skin_editorid=r.get('child_skin_editorid'),
         # Relative to this TOML, so a mod's data folder works wherever it's deployed.
-        crowd_manifests=[str((Path(path).parent / m).resolve()) for m in r.get('crowd_manifests', [])],
-        tint_plugin=r.get('tint_plugin'),
+        crowd_manifests=[str((path.parent / m).resolve()) for m in r.get('crowd_manifests', [])],
+        tint_plugin=_tint_plugin(r.get('tint_plugin'), path),
         skin_tones=list(r.get('skin_tones', [0])),
-        skin_tones_female=r.get('skin_tones_female'),
-        extra_parts_male=list(r.get('extra_parts_male', [])),
-        extra_parts_female=list(r.get('extra_parts_female', [])),
+        skin_tones_male=_opt_list(r, 'skin_tones_male'),
+        skin_tones_female=_opt_list(r, 'skin_tones_female'),
+        extra_parts=list(r.get('extra_parts', [])),
+        extra_parts_male=_opt_list(r, 'extra_parts_male'),
+        extra_parts_female=_opt_list(r, 'extra_parts_female'),
+        facial_hair=r.get('facial_hair'),
         facial_hair_male=r.get('facial_hair_male'),
         facial_hair_female=r.get('facial_hair_female'),
-        hair_include=list(raw.get('hair', {}).get('include', [])),
-        hair_exclude=list(raw.get('hair', {}).get('exclude', [])),
-        crowd_hair_include=list(raw.get('hair', {}).get('crowd_include', [])),
-        crowd_hair_exclude=list(raw.get('hair', {}).get('crowd_exclude', [])),
+        hair_include=list(hair.get('include', [])),
+        hair_exclude=list(hair.get('exclude', [])),
+        crowd_hair_include=list(hair.get('crowd_include', [])),
+        crowd_hair_exclude=list(hair.get('crowd_exclude', [])),
+        problems=problems,
+        path=path,
     )
-    for key in ('facial_hair_male', 'facial_hair_female'):
-        chance = r.get(key)
-        if chance is not None and (isinstance(chance, bool) or not isinstance(chance, (int, float))
-                                   or not 0 <= chance <= 1):
-            cfg.problems.append(f"[race] {key} = {chance!r}: must be a number from 0 to 1")
-    unknown = set(raw.get('hair', {})) - {'include', 'exclude', 'crowd_include', 'crowd_exclude'}
-    if unknown:
-        cfg.problems.append(f"[hair]: unknown setting {sorted(unknown)}")
 
-    # Tint layers
-    for entry in raw.get('tint_layers', []):
+    layers = raw.get('tint_layers', [])
+    for n, raw_entry in enumerate(layers if isinstance(layers, list) else []):
+        label = raw_entry.get('slot') if isinstance(raw_entry, dict) else None
+        entry = _check(raw_entry, TINT_KEYS, f"[[tint_layers]] {label or f'#{n + 1}'}", problems)
+        if 'slot' not in entry:
+            problems.append(f"[[tint_layers]] #{n + 1} needs slot = \"<the AVM slot>\"")
+            continue
+        slot = entry['slot']
         intv = tint_intv(entry.get('intensity', 1.0))
         if intv is None:
-            cfg.problems.append(f"[[tint_layers]] {entry['slot']}: intensity = {entry['intensity']!r} "
-                                f"must be 0.0-2.0 (1.0 = as the texture paints it)")
+            problems.append(f"[[tint_layers]] {slot}: intensity = {entry['intensity']!r} "
+                            f"must be 0.0-2.0 (1.0 = as the texture paints it)")
             intv = 64
         chance = entry.get('probability', 1.0)
         if not entry.get('options') and chance != 0:     # probability 0 turns the slot off
-            cfg.problems.append(f"[[tint_layers]] {entry['slot']}: no options to pick from; "
-                                f"list the keys of its Simple group in options = [...], or set "
-                                f"probability = 0 to leave the slot off")
-        if isinstance(chance, bool) or not isinstance(chance, (int, float)) or not 0 <= chance <= 1:
-            cfg.problems.append(f"[[tint_layers]] {entry['slot']}: probability = {chance!r} must be a "
-                                f"chance from 0 to 1 (1.0 = always)")
-        cfg.tint_layers.append(TintLayerDef(
-            slot=entry['slot'],
-            probability=entry.get('probability', 1.0),
-            options=entry.get('options', []),
-            intensity=intv,
-            colors=entry.get('colors', []),
-        ))
+            problems.append(f"[[tint_layers]] {slot}: no options to pick from; list the keys of its "
+                            f"Simple group in options = [...], or set probability = 0 to leave the slot off")
+        cfg.tint_layers.append(TintLayerDef(slot=slot, probability=chance, options=entry.get('options', []),
+                                            intensity=intv, colors=entry.get('colors', [])))
 
-    cfg.morph_defaults = _morph_table(raw.get('morph_defaults', {}), 'morph_defaults', cfg.problems)
+    cfg.morph_defaults = _morph_table(raw.get('morph_defaults', {}), 'morph_defaults', problems)
 
-    for entry in raw.get('breeds', []):
-        breed = BreedDef(
-            name=entry['name'],
+    breeds = raw.get('breeds', [])
+    for n, raw_entry in enumerate(breeds if isinstance(breeds, list) else []):
+        label = raw_entry.get('name') if isinstance(raw_entry, dict) else None
+        entry = _check(raw_entry, BREED_KEYS, f"[[breeds]] {label or f'#{n + 1}'}", problems)
+        if 'name' not in entry:
+            problems.append(f"[[breeds]] #{n + 1} needs name = \"...\"")
+            continue
+        name = entry['name']
+        cfg.breeds.append(BreedDef(
+            name=name,
             weight=entry.get('weight', 50),
-            skin_tone_override=entry.get('skin_tone_override'),
-            skin_tone_override_female=entry.get('skin_tone_override_female'),
-            phenotypes_male=entry.get('phenotypes_male'),
-            phenotypes_female=entry.get('phenotypes_female'),
-            morphs=_morph_table(entry.get('morphs', {}), f"breed {entry['name']}", cfg.problems),
-            blend=_morph_table(entry.get('blend', {}), f"breed {entry['name']} blend", cfg.problems),
+            skin_tone_override=_opt_list(entry, 'skin_tone_override'),
+            skin_tone_override_male=_opt_list(entry, 'skin_tone_override_male'),
+            skin_tone_override_female=_opt_list(entry, 'skin_tone_override_female'),
+            phenotypes_male=_phenotypes(entry.get('phenotypes_male'), f"breed {name} phenotypes_male", problems),
+            phenotypes_female=_phenotypes(entry.get('phenotypes_female'), f"breed {name} phenotypes_female",
+                                          problems),
+            morphs=_morph_table(entry.get('morphs', {}), f"breed {name}", problems),
+            blend=_morph_table(entry.get('blend', {}), f"breed {name} blend", problems),
             crowd_heads=list(entry.get('crowd_heads', [])),
-        )
-        cfg.breeds.append(breed)
-
+        ))
     return cfg
+
+
+def _opt_list(table: dict, key: str) -> Optional[list]:
+    """A copy of the table's list, or None when the key isn't there (a per-sex key left unset)."""
+    return list(table[key]) if key in table else None
+
+
+def _tint_plugin(value: Optional[str], toml: Path) -> Optional[str]:
+    """A tint plugin as the TOML gives it: a path relative to the TOML when one is there, else as
+    written (an absolute path, or a plugin name looked for in Data by race_data.tint_plugin_path)."""
+    if not value:
+        return value
+    beside = (toml.parent / value)
+    if not Path(value).is_absolute() and beside.is_file():
+        return str(beside.resolve())
+    return value
 
 
 def load_races(directory) -> Dict[str, RaceConfig]:
@@ -384,5 +592,7 @@ def load_races(directory) -> Dict[str, RaceConfig]:
         return races
     for path in sorted(directory.glob('*.toml')):
         cfg = _load_one_race(path)
+        if cfg.editorid in races:
+            raise FurrifyError(f"{path} and {races[cfg.editorid].path} both define {cfg.editorid}")
         races[cfg.editorid] = cfg
     return races

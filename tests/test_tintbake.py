@@ -119,7 +119,7 @@ def TEST_SF_TINTBAKE_BEARDS():
     A crowd head's jaw and chin are baked into its mesh (no chargen morphs on a crowd actor), so
     a beard is exported per head and body type, into the heads folder's Beards\\ beside them:
     <head>_<beard>[_thin|_overweight].nif. How many variants have one is the race's choice:
-    `percent`, 100 always and 0 never, in between a stable pick by name. The beard is a
+    `chance`, 1 always and 0 never, in between a stable pick by name. The beard is a
     record-level choice -- its colour comes from its addon's AVM group, not the face texture --
     so a variant's texture, material and nif are named by its beard-less base."""
     import tempfile
@@ -130,7 +130,7 @@ def TEST_SF_TINTBAKE_BEARDS():
     def recipe(**beards):
         return {'_dir': os.getcwd(), 'eyes': {'code': 'e'}, 'seed': 1,
                 'layers': [{'slot': 'Dermaesthetic', 'code': 'd'}],
-                'beards': {'code': 'b', 'percent': 100, 'folder': 'Beards', **beards}}
+                'beards': {'code': 'b', 'chance': 1.0, 'folder': 'Beards', **beards}}
 
     with tempfile.TemporaryDirectory() as d:
         heads = []
@@ -150,26 +150,26 @@ def TEST_SF_TINTBAKE_BEARDS():
         space = B.variant_space(recipe(), opts, heads, found)
         names = sorted(v['name'] for v in space)
         assert TT.is_eq(names, ['Fox_md10_sk0_d1e1bRuff02', 'Fox_md1_sk0_d1e1bRuff01'],
-                        "percent 100: one variant per base, every one with its head's beard")
+                        "chance 1: one variant per base, every one with its head's beard")
         v = next(v for v in space if v['name'] == 'Fox_md1_sk0_d1e1bRuff01')
         assert TT.is_eq((v['base'], v['beard']), ('Fox_md1_sk0_d1e1', 'Ruff01'),
                         "the beard-less base names the texture, material and nifs")
         assert TT.is_eq(sorted(v['beard_nifs']), ['', '_thin'], "the beard's nif per body type")
 
-        never = B.variant_space(recipe(percent=0), opts, heads, found)
+        never = B.variant_space(recipe(chance=0), opts, heads, found)
         assert TT.is_eq(sorted(v['name'] for v in never),
-                        ['Fox_md10_sk0_d1e1b0', 'Fox_md1_sk0_d1e1b0'], "percent 0: no beards")
+                        ['Fox_md10_sk0_d1e1b0', 'Fox_md1_sk0_d1e1b0'], "chance 0: no beards")
         none = never[0]
         assert TT.is_eq((none['base'][-8:], none['beard'], none['beard_nifs']),
                         ('sk0_d1e1', None, {}), "no beard")
 
         many = B.Options(tones=[('f0', 'h0')], slots={}, derm=[[('x', 'd0_derm_color.dds')]],
                          eyes=[(f'E{i}', f'e{i}.dds') for i in range(40)], stack=['Dermaesthetic'])
-        half = B.variant_space(recipe(percent=50), many, heads, found)
+        half = B.variant_space(recipe(chance=0.5), many, heads, found)
         bearded = [v for v in half if v['beard']]
         assert TT.is_eq(len(half), 80, "still one variant per base")
-        assert TT.is_true(20 <= len(bearded) <= 60, f"percent 50: a mix ({len(bearded)} of 80)")
-        assert TT.is_eq([v['name'] for v in B.variant_space(recipe(percent=50), many, heads, found)],
+        assert TT.is_true(20 <= len(bearded) <= 60, f"chance 0.5: a mix ({len(bearded)} of 80)")
+        assert TT.is_eq([v['name'] for v in B.variant_space(recipe(chance=0.5), many, heads, found)],
                         [v['name'] for v in half], "the same pick every run")
 
         os.makedirs(os.path.join(d, 'bare'))
@@ -178,7 +178,7 @@ def TEST_SF_TINTBAKE_BEARDS():
         said = []
         mixed = B.variant_space(recipe(), opts, heads + [bare], found, log=said.append)
         assert TT.is_true(mixed and all(v['beard'] for v in mixed),
-                          "percent 100: a head with no beard is left out, the rest baked")
+                          "chance 1: a head with no beard is left out, the rest baked")
         assert TT.is_true(not any('Fox_md2' in v['name'] for v in mixed), "Fox_md2 left out")
         assert TT.is_true(any('Fox_md2' in s for s in said), f"and a warning names it: {said}")
         try:
@@ -187,12 +187,12 @@ def TEST_SF_TINTBAKE_BEARDS():
         except B.RecipeError as e:
             assert TT.is_true('beard' in str(e), f"says why: {e}")
         assert TT.is_true(all(v['beard'] is None
-                              for v in B.variant_space(recipe(percent=99), opts, [bare], found)),
-                          "under 100, a head with no beards just goes without")
-        for bad in (-1, 101, 'lots'):
+                              for v in B.variant_space(recipe(chance=0.99), opts, [bare], found)),
+                          "under 1, a head with no beards just goes without")
+        for bad in (-0.1, 1.5, 'lots'):
             try:
-                B.check_beards_cfg({'code': 'b', 'percent': bad, 'folder': 'Beards'})
-                raise AssertionError(f"percent {bad!r} should be refused")
+                B.check_beards_cfg({'code': 'b', 'chance': bad, 'folder': 'Beards'})
+                raise AssertionError(f"chance {bad!r} should be refused")
             except B.RecipeError:
                 pass
 
@@ -336,10 +336,10 @@ parts = { "Head" = "face" }\n'''
             return B.load_recipe(p)
 
     r = load('[eyes]\ncode = "e"\nweights = { Dead = 0 }\n[[layers]]\nslot = "S"\ncode = "d"\n'
-             'optional = true\n[beards]\npercent = 40\ncolors = "C"\n[tail]\nslot = 15\n')
-    assert TT.is_eq(r['beards']['percent'], 40, "a recipe using only known names loads")
+             'optional = true\n[beards]\nchance = 0.4\ncolors = "C"\n[tail]\nslot = 15\n')
+    assert TT.is_eq(r['beards']['chance'], 0.4, "a recipe using only known names loads")
 
-    for text, bad, hint in (('[beard]\npercent = 100\n', 'beard', 'beards'),
+    for text, bad, hint in (('[beard]\nchance = 1\n', 'beard', 'beards'),
                             ('[eyes]\nexlcude = ["Dead"]\n', 'exlcude', None),
                             ('[[layers]]\nslot = "S"\ncode = "d"\noptinal = true\n', 'optinal', 'optional'),
                             ('limt = 40\n', 'limt', 'limit')):
@@ -569,6 +569,7 @@ def TEST_SF_TINTBAKE_RACE_CONFIG():
     B = _tintbake()
     race = '''[race]
 editorid = "R"
+plugin = "R.esm"
 skin_tones = [0, 1, 2]
 skin_tones_female = [0, 1]
 [[breeds]]
@@ -648,10 +649,10 @@ skin_tone_override = [0]
 
 
 def TEST_SF_TINTBAKE_BEARD_CHANCE():
-    """sf_tintbake's beard percent comes from the race: facial_hair_male / facial_hair_female in
+    """sf_tintbake's beard chance comes from the race: facial_hair_male / facial_hair_female in
     the race_config, the same chance the furrifier gives individual NPCs. One number, one place:
-    a recipe that also sets [beards] percent is refused, and so is a chance the recipe can't bake
-    (no [beards]). With the race's chance unset, the recipe's percent is used as before."""
+    a recipe that also sets [beards] chance is refused, and so is a chance the recipe can't bake
+    (no [beards]). With the race's chance unset, the recipe's chance is used as before."""
     import tempfile
     B = _tintbake()
     breed = '[[breeds]]\nname = "b"\ncrowd_heads = ["*"]\n'
@@ -659,7 +660,7 @@ def TEST_SF_TINTBAKE_BEARD_CHANCE():
     with tempfile.TemporaryDirectory() as d:
         def load(sex, race_line='', beards='[beards]\n'):
             with open(os.path.join(d, 'Race.toml'), 'w', encoding='utf-8') as f:
-                f.write(f'[race]\neditorid = "R"\nskin_tones = [0]\n{race_line}\n{breed}')
+                f.write(f'[race]\neditorid = "R"\nplugin = "R.esm"\nskin_tones = [0]\n{race_line}\n{breed}')
             p = os.path.join(d, 'r.toml')
             with open(p, 'w', encoding='utf-8') as f:
                 f.write(f'race = "R"\nphenotype = "{sex}_fox_md1"\ndata = ["."]\nheads = "h"\n'
@@ -676,22 +677,26 @@ def TEST_SF_TINTBAKE_BEARD_CHANCE():
             raise AssertionError(f"should be refused: {why}")
 
         both = 'facial_hair_male = 0.7\nfacial_hair_female = 0.25'
-        assert TT.is_eq(load('male', both)['beards']['percent'], 70, "male: facial_hair_male")
-        assert TT.is_eq(load('female', both)['beards']['percent'], 25, "female: facial_hair_female")
-        assert TT.is_eq(load('male', 'facial_hair_male = 0')['beards']['percent'], 0, "0 is never")
-        assert TT.is_eq(load('male', '', '[beards]\npercent = 10\n')['beards']['percent'], 10,
-                        "unset in the race: the recipe's own percent, as before")
-        assert TT.is_eq(load('male', 'facial_hair_female = 0.5', '[beards]\npercent = 10\n')
-                        ['beards']['percent'], 10, "only the recipe's own sex counts")
+        assert TT.is_eq(load('male', both)['beards']['chance'], 0.7, "male: facial_hair_male")
+        assert TT.is_eq(load('female', both)['beards']['chance'], 0.25, "female: facial_hair_female")
+        assert TT.is_eq(load('female', 'facial_hair = 0.4')['beards']['chance'], 0.4,
+                        "facial_hair serves both sexes")
+        assert TT.is_eq(load('male', 'facial_hair_male = 0')['beards']['chance'], 0, "0 is never")
+        assert TT.is_eq(load('male', '', '[beards]\nchance = 0.1\n')['beards']['chance'], 0.1,
+                        "unset in the race: the recipe's own chance, as before")
+        assert TT.is_eq(load('male', 'facial_hair_female = 0.5', '[beards]\nchance = 0.1\n')
+                        ['beards']['chance'], 0.1, "only the recipe's own sex counts")
         assert TT.is_true('beards' not in load('male', 'facial_hair_male = 0', ''),
                           "a chance of 0 needs no [beards]")
 
-        e = refused("set in both places", 'male', both, '[beards]\npercent = 10\n')
-        assert TT.is_true('facial_hair_male' in e and 'percent' in e, f"names both: {e}")
+        e = refused("set in both places", 'male', both, '[beards]\nchance = 0.1\n')
+        assert TT.is_true('facial_hair' in e and 'chance' in e, f"names both: {e}")
         e = refused("a chance with no [beards] to bake it", 'male', both, '')
-        assert TT.is_true('facial_hair_male' in e and '[beards]' in e, f"says why: {e}")
+        assert TT.is_true('facial_hair' in e and '[beards]' in e, f"says why: {e}")
         e = refused("a chance outside 0-1", 'male', 'facial_hair_male = 1.5')
         assert TT.is_true('facial_hair_male' in e, f"names it: {e}")
+        e = refused("the old percent", 'male', '', '[beards]\npercent = 30\n')
+        assert TT.is_true('chance = 0.3' in e, f"says what to write: {e}")
 
 
 def TEST_SF_TINTBAKE_HEADS_PATTERN():
