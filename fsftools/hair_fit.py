@@ -512,22 +512,20 @@ def _sum(*keys: Key, signs=None) -> Key:
 
 
 def fit_keys(target_keys: Dict[str, Key], source_keys: Dict[str, Key], part_keys: Dict[str, Key],
-             target_src: Dict[bool, Sources], source_src: Dict[bool, Sources],
-             target: Shape, source: Shape, part: Shape,
-             ear_key=lambda name: False) -> Dict[str, Key]:
+             target_src: Sources, source_src: Sources,
+             target: Shape, source: Shape, part: Shape) -> Dict[str, Key]:
     """The fitted part's keys: one for each target-head key that moves it.
 
     - The part and the source head both have the key: the part's own delta, plus the target's
       delta minus the source's, each copied onto the part. Bethesda's tuning stays.
     - Otherwise the target's delta copied onto the part.
     Keys only the part has (a hat key) keep the part's delta. Keys only the source head has go.
-    `*_src[True]` are the sources for ear keys (no ear vertices), `[False]` for the rest."""
+    `*_src`: the head vertices each part vertex draws on (HeadShape.sources)."""
     out = {}
     for name, tk in target_keys.items():
-        ear = ear_key(name)
-        moved_t = transfer(tk, target_src[ear], target, part)
+        moved_t = transfer(tk, target_src, target, part)
         if name in part_keys and name in source_keys:
-            moved_s = transfer(source_keys[name], source_src[ear], source, part)
+            moved_s = transfer(source_keys[name], source_src, source, part)
             key = _sum(part_keys[name], moved_t, moved_s, signs=[1, 1, -1])
         else:
             key = moved_t

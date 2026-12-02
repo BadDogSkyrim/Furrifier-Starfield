@@ -80,6 +80,13 @@ class RaceAssigner:
         kin = self.kin
         if kin is not None and npc_editorid in kin.group_of and npc_editorid in kin.people:
             return self._in_group(npc_editorid, kin.group_of[npc_editorid])
+        # Pinned? Before the parent: a child's own pin (or design) wins over its parent's race.
+        if npc_editorid in self.scheme.npc_assignments:
+            race_edid = self.scheme.npc_assignments[npc_editorid]
+            breed = self._pick_breed(npc_editorid, race_edid)
+            self.why[npc_editorid] = 'pinned'
+            return (race_edid, breed)
+
         if kin is not None and npc_editorid in kin.parent:
             parent, how = kin.parent[npc_editorid]
             if parent in kin.people:
@@ -87,13 +94,6 @@ class RaceAssigner:
                 self.why[npc_editorid] = f'parent {parent} ({how})'
                 return result
             self.why[npc_editorid] = f'parent {parent} ({how}) isn\'t a furrifiable NPC; by class'
-
-        # Pinned?
-        if npc_editorid in self.scheme.npc_assignments:
-            race_edid = self.scheme.npc_assignments[npc_editorid]
-            breed = self._pick_breed(npc_editorid, race_edid)
-            self.why[npc_editorid] = 'pinned'
-            return (race_edid, breed)
         self.why.setdefault(npc_editorid, 'by class')
 
         # Race/breed signature: aliases and families both use leader

@@ -21,3 +21,20 @@ def test_disabled_plugins_are_not_in_the_load_order(tmp_path):
 
     assert 'Active.esm' in order
     assert 'Disabled.esm' not in order
+
+
+def test_find_race_says_none_for_a_race_the_load_order_lacks():
+    """Its fallback called get_record_by_edid with the EditorID alone (it takes the signature
+    first), so a missing race was a TypeError, not None."""
+    from fsftools.plugin_loader import find_race
+
+    class Plugins:
+        load_order = []
+
+        def get_plugin(self, name):
+            return None
+
+        def get_record_by_edid(self, signature, editor_id):
+            return None
+
+    assert find_race(Plugins(), 'ChildRace', []) is None

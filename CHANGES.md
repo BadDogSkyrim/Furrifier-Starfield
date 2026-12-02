@@ -97,6 +97,23 @@ PyNifly extension installed in Blender. esplib comes from pip.
   how many hairs had none. The FaceGen bake reads the fitted hair from the output folder, so it
   needn't be deployed first.
 
+- **A mistake in the files stops the furrifier with one `ERROR:` line**, not a Python traceback:
+  a race TOML that doesn't parse (now named), a file that isn't there, texconv missing. `--verbose`
+  adds the traceback.
+- **A pinned child keeps its pin.** A child placed by its EditorID (`..._Daughter` beside
+  `..._Mother`) took its parent's race even when `[npc_assignments]` or its design named its own.
+- **A tint layer with no `options` is a startup error** naming the layer; it used to stop the run
+  deep in the NPC loop. `probability = 0` with `options = []` still turns a slot off. A
+  `probability` outside 0-1 is an error too.
+- **`--show` works for an adult with no phenotype** (a race without breeds), and matches EditorIDs
+  as `--only` does: in any case, globs included.
+- **FaceGen: NPCs from different plugins with the same local ID** (two light plugins both start at
+  0x800) no longer swap normal maps, or stop the bake, when they land in one batch. The warning
+  for a phenotype missing from the face skin tones names the race's own group, not the fox's.
+- **An NPC the writer refuses takes back the masters it added**, so the output never masters a
+  plugin nothing in it uses.
+- **race_copy refuses a record its renaming leaves unchanged.** Copies are found again by their
+  new EditorIDs, so such a record was copied anew on every run, doubling each time.
 - **An `--overlay` view is kept between runs** while nothing it was built from has changed, so a
   second run starts in a moment instead of relinking thousands of files. Two runs at once share it.
   Clearing an old view is safer: it never follows a folder link into Data, on any Python (before

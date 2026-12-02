@@ -31,10 +31,11 @@ def _part_type(hdpt):
     return struct.unpack('<I', bytes(pnam.data[:4]))[0] if pnam is not None and len(pnam.data) >= 4 else None
 
 
-def show(change, races, pinned=False) -> str:
+def show(change, races, child: bool, pinned=False) -> str:
     """The block for one planned NPC (furrify_npc.NpcChange). races: {EditorID: RaceConfig}.
-    pinned: [npc_assignments] already names its race, so the race line is left commented out."""
-    child = change.phenotype is None and any(r.child_race_editorid == change.new_race_edid for r in races.values())
+    child: the NPC is a child (its race is a child race; a design names the adult race).
+    pinned: [npc_assignments] already names its race, so the race line is left commented out.
+    An adult may have no phenotype (a race without breeds): then no phenotype line and no morphs."""
     race = next((e for e, r in races.items() if r.child_race_editorid == change.new_race_edid), None) \
         if child else change.new_race_edid
     name = _key(change.npc_editorid)
@@ -42,7 +43,7 @@ def show(change, races, pinned=False) -> str:
              else f'race = {_q(race)}']
     if change.breed_name:
         lines.append(f'breed = {_q(change.breed_name)}')
-    if not child:
+    if not child and change.phenotype:
         lines.append(f'phenotype = {_q(change.phenotype)}')
     lines.append(f'skin_tone = {change.new_ston}')
     if not change.kept_hair:
@@ -75,7 +76,7 @@ def show(change, races, pinned=False) -> str:
             parts.append(f'color = {_q(t.color_name)}')
         lines.append(f'{layer.slot} = {{ {", ".join(parts)} }}')
 
-    if not child:
+    if not child and change.phenotype:
         lines += ['', f'[npcs.{name}.morphs]']
         prefix = change.phenotype + '_'
         for region in change.face_regions:

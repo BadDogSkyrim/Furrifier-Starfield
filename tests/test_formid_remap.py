@@ -372,3 +372,24 @@ def test_a_script_reference_on_a_dlc_npc_is_rewritten(built, game):
     assert [resolve_edid(game, v, masters, 'FSFNPC.esm') for v in new] == \
         [resolve_edid(game, v, src_masters, source.plugin.file_path.name) for v in old]
     assert any(v >> 24 for v in old)
+
+
+def test_a_refused_npc_takes_back_the_masters_it_added(tmp_path, monkeypatch):
+    """An NPC refused while it's built (a reference the writer won't follow) may already have
+    added a master for an earlier reference. The output mustn't master a plugin nothing in it uses:
+    players would need it installed."""
+    from types import SimpleNamespace
+    from fsftools import formids, plugin_writer
+
+    def build(change, race_ids, strings_for, masters, remapper):
+        masters.append('Extra.esm')                # a reference found before the refusal
+        raise ValueError('refused')
+    monkeypatch.setattr(plugin_writer, '_build_override', build)
+    monkeypatch.setattr(plugin_writer, '_output_form_id', lambda rec, masters: 0x01000800)
+    monkeypatch.setattr(formids, 'settle', lambda out, plugins: None)
+    plugins = SimpleNamespace(get_record_by_edid=lambda sig, edid: object())
+    masters = ['Starfield.esm', 'FSF.esm']
+    change = SimpleNamespace(npc_editorid='Someone', new_race_edid='FSFFoxRace', written=False)
+    written, errors = plugin_writer.write_output(tmp_path / 'Out.esm', [change], plugins, masters)
+    assert written == 0 and errors and not change.written
+    assert masters == ['Starfield.esm', 'FSF.esm']

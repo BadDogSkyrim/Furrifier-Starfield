@@ -88,6 +88,7 @@ def write_output(out_path: Path, changes: List[NpcChange], plugins, masters: Lis
     written = 0
     errors = []
     for change in changes:
+        before = len(masters)
         try:
             out.add_record(_build_override(change, race_ids, strings_for, masters, remapper))
             written += 1
@@ -95,6 +96,8 @@ def write_output(out_path: Path, changes: List[NpcChange], plugins, masters: Lis
             if verbose:
                 print(f"  {change.npc_editorid} -> {change.new_race_edid}/{change.breed_name}")
         except ValueError as e:
+            # Masters this NPC added are last in the list, and nothing written refers to them.
+            del masters[before:]
             errors.append(f"{change.npc_editorid}: {e}")
 
     out.header.masters = list(masters)

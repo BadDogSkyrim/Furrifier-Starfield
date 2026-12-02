@@ -161,8 +161,7 @@ def find_race(plugins: PluginSet, edid: str, order: List[str] = None):
     for rec in winning_records(plugins, 'RACE', order):
         if rec.editor_id == edid:
             return rec
-    # Try get_record_by_edid as fallback
-    return plugins.get_record_by_edid(edid)
+    return None
 
 
 def npc_sex(npc) -> str:

@@ -185,14 +185,12 @@ class HeadShape:
     ears: np.ndarray                          # vertices HideEar moves
     digest: str = ''                          # of the files it was read from
 
-    def sources(self, part_bone: np.ndarray, ears_move_hair: bool) -> Dict[bool, hair_fit.Sources]:
-        """Sources for ear keys [True] and the rest [False]: no ear vertices, unless the ears move
-        the hair, when every key draws on every vertex."""
+    def sources(self, part_bone: np.ndarray, ears_move_hair: bool) -> hair_fit.Sources:
+        """The head vertices each part vertex draws on, for every key: all of them when the ears
+        move the hair, else all but the ears."""
         if ears_move_hair:
-            every = hair_fit.sources(self.head.verts, part_bone)
-            return {True: every, False: every}
-        no_ears = hair_fit.sources(self.head.verts, part_bone, ~self.ears)
-        return {True: no_ears, False: no_ears}
+            return hair_fit.sources(self.head.verts, part_bone)
+        return hair_fit.sources(self.head.verts, part_bone, ~self.ears)
 
 
 class Assets:
@@ -300,11 +298,6 @@ def load_head(plugins, assets: Assets, hdpt, log=print, kinds=tuple(MORPH_SUBS))
                      _digest(*part_files(plugins, assets, hdpt)))
 
 
-def is_ear_key(name: str) -> bool:
-    """A chargen key of the Ears region."""
-    return name.endswith('_Ears')
-
-
 @dataclass
 class Fitted:
     """A hair as fitted to a head: its record's new values and, once fitted, its files."""
@@ -397,7 +390,7 @@ def _fit_part(plugins, assets: Assets, f: Fitted, shape, part, offsets, source: 
     counts = []
     for kind in list(f.morphs):
         keys = hair_fit.fit_keys(target.keys[kind], source.keys[kind], part_keys[kind], target_src,
-                                 source_src, target.shape, source.shape, shape, ear_key=is_ear_key)
+                                 source_src, target.shape, source.shape, shape)
         if keys:
             f.files[Path(f.morphs[kind].replace('\\', '/')) / 'morph.dat'] = \
                 hair_fit.write_keys(keys, len(shape.positions))

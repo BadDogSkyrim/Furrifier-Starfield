@@ -158,8 +158,7 @@ def test_human_onto_human_keeps_the_morphs():
     h = hair_fit.head_in_bone_space(head)
     hair = vanilla(HAIR)
     pts = hair.to_bone(hair.positions)
-    src = hair_fit.sources(h.verts, pts)
-    sources = {True: src, False: src}
+    sources = hair_fit.sources(h.verts, pts)
     for kind in ('chargen', 'performance'):
         head_keys = human_keys(kind, 'head', len(head.positions))
         part_keys = human_keys(kind, 'cropped_m', len(hair.positions))

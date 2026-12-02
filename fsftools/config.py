@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from fsftools.errors import FurrifyError
+
 
 # ── scheme.toml ─────────────────────────────────────────────────────────────
 
@@ -295,8 +297,11 @@ def _morph_table(raw, where: str, problems: List[str]) -> Dict[str, Dict[str, Mo
 
 def _load_one_race(path: Path) -> RaceConfig:
     """Load a single race TOML file."""
-    with open(path, 'rb') as f:
-        raw = tomllib.load(f)
+    try:
+        with open(path, 'rb') as f:
+            raw = tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        raise FurrifyError(f"{path}: {e}") from None
 
     r = raw['race']
     cfg = RaceConfig(
@@ -335,6 +340,14 @@ def _load_one_race(path: Path) -> RaceConfig:
             cfg.problems.append(f"[[tint_layers]] {entry['slot']}: intensity = {entry['intensity']!r} "
                                 f"must be 0.0-2.0 (1.0 = as the texture paints it)")
             intv = 64
+        chance = entry.get('probability', 1.0)
+        if not entry.get('options') and chance != 0:     # probability 0 turns the slot off
+            cfg.problems.append(f"[[tint_layers]] {entry['slot']}: no options to pick from; "
+                                f"list the keys of its Simple group in options = [...], or set "
+                                f"probability = 0 to leave the slot off")
+        if isinstance(chance, bool) or not isinstance(chance, (int, float)) or not 0 <= chance <= 1:
+            cfg.problems.append(f"[[tint_layers]] {entry['slot']}: probability = {chance!r} must be a "
+                                f"chance from 0 to 1 (1.0 = always)")
         cfg.tint_layers.append(TintLayerDef(
             slot=entry['slot'],
             probability=entry.get('probability', 1.0),

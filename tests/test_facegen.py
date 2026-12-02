@@ -389,3 +389,25 @@ def test_shared_maps_leave_links_for_the_mod_manager(tmp_path, monkeypatch):
 
 def test_link_cap_leaves_room_for_a_deploy():
     assert facegen.LINKS_PER_FILE * 2 <= 1024
+
+
+def test_normals_of_npcs_sharing_a_local_id_stay_apart(tmp_path):
+    """Two NPCs from different plugins can share a local ID (two light plugins both start at
+    0x800), so their maps share a file name in different plugin folders. The scratch PNGs were
+    named after the file, so in one texconv batch the second overwrote the first."""
+    from PIL import Image
+    import sf_texconv
+    a = np.zeros((64, 64, 3), np.float32) + (255, 128, 0)
+    b = np.zeros((64, 64, 3), np.float32) + (0, 128, 255)
+    dests = [tmp_path / 'A.esm' / '00000800_Normal.dds', tmp_path / 'B.esm' / '00000800_Normal.dds']
+    for d in dests:
+        d.parent.mkdir()
+    work = tmp_path / 'work'
+    work.mkdir()
+    facegen.write_normals([(dests[0], a), (dests[1], b)], work)
+    reds = []
+    for d in dests:
+        subprocess.run([sf_texconv.find_texconv(None), '-nologo', '-y', '-ft', 'png', '-f', 'R8G8B8A8_UNORM',
+                        '-o', str(tmp_path), str(d)], check=True, capture_output=True)
+        reds.append(np.asarray(Image.open(tmp_path / '00000800_Normal.png'))[..., 0].mean())
+    assert reds[0] > reds[1] + 100, reds

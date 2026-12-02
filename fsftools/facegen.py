@@ -35,6 +35,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from fsftools import safe_write
+from fsftools.errors import FurrifyError
 
 KIND_SIMPLE, KIND_COMPLEX = 1, 2
 FLT_MAX = b'\xff\xff\x7f\x7f'
@@ -529,7 +530,7 @@ def _texconv():
     import sf_texconv
     found = sf_texconv.find_texconv(None)
     if not found:
-        raise RuntimeError('texconv.exe not found; set TEXCONV')
+        raise FurrifyError('texconv.exe not found; set TEXCONV')
     return found
 
 
@@ -552,7 +553,7 @@ class FaceMaps:
                                   '-o', str(self.work_dir), str(source)], capture_output=True, text=True)
             made = self.work_dir / (source.stem + '.png')
             if run.returncode != 0 or not made.exists():
-                raise RuntimeError(f"texconv could not read {source}: {run.stdout}")
+                raise FurrifyError(f"texconv could not read {source}: {run.stdout}")
             from PIL import Image
             with Image.open(made) as im:
                 self.images[name] = np.asarray(im.convert('RGB'), np.float32)
@@ -616,8 +617,9 @@ def write_normals(jobs: List[Tuple[Path, np.ndarray]], work_dir: Path, batch: in
     for i in range(0, len(jobs), batch):
         group = jobs[i:i + batch]
         made = []
-        for dest, image in group:
-            png = work_dir / (dest.stem + '.png')
+        for n, (dest, image) in enumerate(group):
+            # By position, not the file's name: NPCs from different plugins can share a name.
+            png = work_dir / f'normal_{n:04}.png'
             rgb = np.rint(image).astype(np.uint8)
             Image.fromarray(rgb).save(png)
             made.append(png)
@@ -626,7 +628,7 @@ def write_normals(jobs: List[Tuple[Path, np.ndarray]], work_dir: Path, batch: in
         for (dest, _), png in zip(group, made):
             done = png.with_suffix('.dds')
             if run.returncode != 0 or not done.exists():
-                raise RuntimeError(f"texconv failed on {png}: {run.stdout}")
+                raise FurrifyError(f"texconv failed on {png}: {run.stdout}")
             with safe_write.replacing(dest) as scratch:
                 shutil.move(str(done), str(scratch))
             png.unlink()
@@ -746,17 +748,20 @@ def bake_all(changes, appearances, plugins, data_dir, out_dir, log=print,
             bar.update(1, change.npc_editorid)
             appearance = appearances.get(change.new_race_edid) or by_child[change.new_race_edid]
             race = appearance.race
-            tones = tones_by_race.setdefault(appearance.cfg.editorid, _face_tones(race, appearance.avm))
+            if appearance.cfg.editorid not in tones_by_race:
+                fstt = next((_text(s) for s in race.subrecords if s.signature == 'FSTT'), None)
+                tones_by_race[appearance.cfg.editorid] = (_face_tones(race, appearance.avm), fstt)
+            tones, fstt = tones_by_race[appearance.cfg.editorid]
             who = change.npc_editorid
             default = ('female' if change.sex == 'FEMALE' else 'male') + '_default'
             # A child has no phenotype: its face is the sex's default all over.
             phenotype = change.phenotype or default
             base_list = tones.get(phenotype)
             if base_list is None:
-                missing.setdefault(phenotype, []).append(who)
+                missing.setdefault((phenotype, fstt), []).append(who)
                 continue
             if change.new_ston >= len(base_list):
-                problems.append(f"{who}: skin tone {change.new_ston} is past the {len(base_list)} of {change.phenotype}")
+                problems.append(f"{who}: skin tone {change.new_ston} is past the {len(base_list)} of {phenotype}")
                 continue
             home = defining_plugin(change.source, plugins).file_path.name
             from fsftools import formids
@@ -823,8 +828,8 @@ def bake_all(changes, appearances, plugins, data_dir, out_dir, log=print,
             baked += 1
         if normals:
             write_normals(normals, work)
-    for phenotype, names in missing.items():
+    for (phenotype, fstt), names in missing.items():
         problems.append(f"{len(names)} NPCs not baked: {phenotype} is not an entry of the race's face skin tones "
-                        f"(FSFFoxFaceSkinTones), and the CK bakes those with a black base. "
+                        f"({fstt}), and the CK bakes those with a black base. "
                         f"First few: {', '.join(names[:5])}")
     return baked, problems

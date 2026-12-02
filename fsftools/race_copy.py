@@ -181,6 +181,13 @@ _ARMA_AFTER_MODL = ('SNDD', 'ONAM', 'PNAM', 'MNAM', 'TNAM', 'SNAM', 'VNAM', 'BSM
 _FLST_AFTER_LNAM = ('INAM', 'CITC', 'CTDA', 'ANAM')
 
 
+def unchanged_names(sources, rw) -> list:
+    """EditorIDs of records to copy that the rewrite leaves as they are. A copy is found again on
+    the next run by its new name; one with its source's name is copied anew each time, and then
+    matches [copy] records itself, so the count doubles every run."""
+    return sorted(r.editor_id for r in sources if r.editor_id and rw.text(r.editor_id) == r.editor_id)
+
+
 def copy_species(main: Plugin, player: Plugin, cfg) -> dict:
     """Add the new species to main (in place) and turn player into the new species' player plugin.
 
@@ -202,6 +209,11 @@ def copy_species(main: Plugin, player: Plugin, cfg) -> dict:
         rw.dropped_names.add(name)
     sources = [r for r in own if _matches(r.editor_id, cfg['copy']['records'])
                and r.editor_id not in drop_names]
+    unrenamed = unchanged_names(sources, rw)
+    if unrenamed:
+        raise ValueError(f"the copy would keep these EditorIDs unchanged, so every run would add another "
+                         f"record of the same name: {', '.join(unrenamed)}. Give [words] or [strings] a "
+                         f"rule that renames them, or narrow [copy] records")
 
     # A copy an earlier run made (found by its new EditorID) is rewritten in place under its own
     # FormID, so running again updates the species instead of adding a second one, and other

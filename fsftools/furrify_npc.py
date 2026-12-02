@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from fsftools.config import MorphRange
+from fsftools.errors import FurrifyError
 from fsftools.probability import _stable_hash
 from fsftools.race_data import RaceAppearance
 
@@ -46,7 +47,7 @@ class NpcChange:
     designed: List[str] = field(default_factory=list)        # the keys its scheme design set
 
 
-class DesignError(ValueError):
+class DesignError(FurrifyError):
     """An [npcs.<EditorID>] design names something the race doesn't have. Says what it does have."""
 
 

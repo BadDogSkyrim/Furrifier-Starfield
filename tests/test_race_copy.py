@@ -247,3 +247,13 @@ def test_a_morph_record_s_chargen_path_is_rewritten():
     Rewriter({'words': {'hyena': 'wolf'}, 'copy': {}}).record(rec)
     assert _strings(rec, 'TCMP') == [r'meshes\morphs\FSFCanine\Male\Chargen\WolfMaleTail']
     assert _strings(rec, 'TMPP') == [r'meshes\morphs\FSFCanine\Male\Performance\WolfMaleTail']
+
+
+def test_a_record_the_rename_leaves_alone_is_a_mistake():
+    """A copy is found again by its new EditorID. A record whose name has no word to rewrite would
+    be copied anew on every run, doubling each time."""
+    from types import SimpleNamespace
+    from fsftools.race_copy import Rewriter, unchanged_names
+    rw = Rewriter({'words': {'fox': 'hyena'}, 'copy': {}})
+    sources = [SimpleNamespace(editor_id='FSFFox_Skin'), SimpleNamespace(editor_id='FSFCanine_Tongue')]
+    assert unchanged_names(sources, rw) == ['FSFCanine_Tongue']

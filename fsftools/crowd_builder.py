@@ -43,6 +43,7 @@ from typing import Dict, List, Optional
 from esplib.record import SubRecord, _make_flags
 from esplib.utils import FormID
 
+from fsftools.errors import FurrifyError
 from fsftools.plugin_loader import winning_records
 
 CROWD_RACE = 'HumanCrowdRace'
@@ -65,7 +66,7 @@ TEST_SUFFIX = {'male': 'M', 'female': 'F'}
 RETIRED_PLUGIN = 'FSFNPC_Fox.esm'
 
 
-class CrowdError(ValueError):
+class CrowdError(FurrifyError):
     pass
 
 

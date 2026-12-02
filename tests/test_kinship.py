@@ -70,6 +70,17 @@ def test_a_copys_beard_follows_its_own_record():
     assert kin.beard_rule('D') is None and kin.beard_rule('E') is None, 'the same beard: rolled once'
 
 
+def test_a_pinned_child_keeps_its_pin_over_its_parent():
+    """A child placed by its EditorID stem follows its parent, unless it's pinned itself:
+    [npc_assignments] (and a design's race) win, as the docs promise."""
+    people = {p.edid: p for p in [P('X_Mother', 'Ann', 'FEMALE'), P('X_Daughter', 'Bea', 'FEMALE', child=True)]}
+    s = SchemeConfig(proportions={HYENA: 100}, npc_assignments={'X_Daughter': FOX})
+    a = RaceAssigner(s, load_races(RACES), Kinship(people, CFG, s))
+    assert a.assign('X_Mother', 'CLASS_CITIZEN')[0] == HYENA
+    assert a.assign('X_Daughter', 'CLASS_CITIZEN')[0] == FOX
+    assert a.why['X_Daughter'] == 'pinned'
+
+
 def test_different_vanilla_beards_get_different_furry_ones():
     from fsftools.furrify_npc import NpcChange, _plan_head_parts
 

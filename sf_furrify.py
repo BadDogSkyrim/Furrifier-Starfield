@@ -119,6 +119,20 @@ def main():
     if args.log:
         from fsftools import tee
         tee.start(args.log)
+    try:
+        return run(args)
+    except (ValueError, OSError) as e:
+        # A mistake in the files or a file that isn't there (FurrifyError and its kin): one line.
+        # Anything else is a bug, and keeps its traceback.
+        print(f"ERROR: {e}")
+        if args.verbose:
+            import traceback
+            traceback.print_exc(file=sys.stdout)
+        return 2
+
+
+def run(args):
+    """The furrifier, from parsed arguments. Returns the exit code."""
 
     # Discover data directory: the scheme and race definitions default to the copies a mod
     # deploys there.
@@ -250,7 +264,7 @@ def main():
     designs = designs_by_npc(scheme, kin, design_problems)
 
     for npc, edid, cls, child in entries:
-        if args.only and not any(fnmatch.fnmatch((edid or '').lower(), g.lower()) for g in args.only):
+        if args.only and not matches(edid, args.only):
             continue
         class_counts[cls] = class_counts.get(cls, 0) + 1
         if cls == 'CLASS_SKIP':
@@ -354,12 +368,14 @@ def main():
 
     if args.show:
         from fsftools.npc_design import show
-        shown = [c for c in individual_changes if c.npc_editorid in args.show]
+        shown = [c for c in individual_changes if matches(c.npc_editorid, args.show)]
+        kids = {r.child_race_editorid for r in races.values() if r.child_race_editorid}
         print("\n# --show: paste into the scheme, delete what you're happy with, edit the rest")
         for c in shown:
             own = scheme.npcs.get(c.npc_editorid)
-            print(show(c, races, pinned=c.npc_editorid in scheme.npc_assignments and not (own and own.race)))
-        for name in sorted(set(args.show) - {c.npc_editorid for c in shown}):
+            print(show(c, races, child=c.new_race_edid in kids,
+                       pinned=c.npc_editorid in scheme.npc_assignments and not (own and own.race)))
+        for name in sorted(g for g in args.show if not any(matches(c.npc_editorid, [g]) for c in shown)):
             print(f"# {name}: not furrified in this run (not found, excluded or human)")
         print("# end of --show")
     if args.dry_run:
@@ -464,6 +480,11 @@ def main():
             print(f"  WARNING: {line}")
 
     return 1 if errors else 0
+
+
+def matches(edid, globs) -> bool:
+    """--only and --show: an EditorID against globs, case-blind as the game's EditorIDs are."""
+    return any(fnmatch.fnmatchcase((edid or '').lower(), g.lower()) for g in globs)
 
 
 def designs_by_npc(scheme, kin, problems):
