@@ -13,7 +13,7 @@ child_skin_editorid = "FSFCanine_Skin_Child"
 # sf_tintbake's manifests, one per sex: the crowd heads
 crowd_manifests = [
     "../../crowd/fox/CrowdHead_fox_male.variants.json",
-    "../../crowd/fox/Crowdf_fox_01.variants.json",
+    "../../crowd/fox/CrowdHead_fox_female.variants.json",
 ]
 # Holds the fox's own Dermaesthetic/Complexion lists. Only read for their contents, not a master.
 # A path, because only the active player option is deployed; it's taken out of the load order.
