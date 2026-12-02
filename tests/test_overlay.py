@@ -91,6 +91,80 @@ def test_a_tool_s_data_roots_take_the_view(tmp_path):
         clear_view(view)
 
 
+class _Py311Entry:
+    """A DirEntry as Python 3.11 has it: no is_junction, and a junction isn't a symlink."""
+    def __init__(self, e):
+        self.path, self.name = e.path, e.name
+        self._e = e
+
+    def is_symlink(self):
+        return self._e.is_symlink()
+
+    def is_dir(self, follow_symlinks=True):
+        return self._e.is_dir(follow_symlinks=follow_symlinks)
+
+    def is_file(self, follow_symlinks=True):
+        return self._e.is_file(follow_symlinks=follow_symlinks)
+
+
+class _Py311Scandir:
+    def __init__(self, real, path):
+        self._it = real(path)
+
+    def __enter__(self):
+        return (_Py311Entry(e) for e in self._it.__enter__())
+
+    def __exit__(self, *a):
+        return self._it.__exit__(*a)
+
+
+def test_clearing_never_follows_a_junction_on_python_3_11(tmp_path, monkeypatch):
+    """Before 3.12 a DirEntry can't say it's a junction. Clearing must still unlink the junction,
+    not walk into Data through it and delete the real files."""
+    import fsftools.overlay as overlay
+    data, over = tree(tmp_path)
+    before = sorted((p.relative_to(tmp_path).as_posix(), p.read_bytes()) for p in tmp_path.rglob('*') if p.is_file())
+    view = merged_view(data, over, where=tmp_path / 'view')
+    real = os.scandir
+    monkeypatch.setattr(overlay.os, 'scandir', lambda p: _Py311Scandir(real, p))
+    clear_view(view)
+    monkeypatch.undo()
+    assert not view.exists()
+    after = sorted((p.relative_to(tmp_path).as_posix(), p.read_bytes()) for p in tmp_path.rglob('*') if p.is_file())
+    assert after == before
+
+
+def test_clearing_refuses_a_folder_that_isn_t_a_view(tmp_path):
+    """A view says it's one. A wrong --overlay `where`, or Data itself, is never emptied."""
+    import pytest
+    folder = tmp_path / 'not_a_view'
+    put(folder / 'precious.esm', 'keep me')
+    with pytest.raises(ValueError, match='not a view'):
+        clear_view(folder)
+    assert (folder / 'precious.esm').read_text() == 'keep me'
+
+
+def test_an_unchanged_view_is_reused(tmp_path):
+    """Building a view links thousands of files; with nothing changed under it, it's kept."""
+    data, over = tree(tmp_path)
+    view = merged_view(data, over, where=tmp_path / 'view')
+    put(view / 'Meshes' / 'Actors' / 'FSF' / 'sentinel.txt', 'only in this build')
+    again = merged_view(data, over, where=tmp_path / 'view')
+    assert again == view and (view / 'Meshes' / 'Actors' / 'FSF' / 'sentinel.txt').exists()
+
+
+def test_a_file_added_under_the_view_rebuilds_it(tmp_path):
+    """The folders the view was built from are watched: a file deployed into one, or a different
+    set of hidden paths, makes a fresh view."""
+    data, over = tree(tmp_path)
+    merged_view(data, over, where=tmp_path / 'view')
+    put(data / 'Meshes' / 'Actors' / 'FSF' / 'deployed.nif', 'new in Data')
+    view = merged_view(data, over, where=tmp_path / 'view')
+    assert (view / 'Meshes' / 'Actors' / 'FSF' / 'deployed.nif').read_text() == 'new in Data'
+    view = merged_view(data, over, hide=['Starfield.esm'], where=tmp_path / 'view')
+    assert not (view / 'Starfield.esm').exists()
+
+
 def test_building_again_replaces_the_old_view(tmp_path):
     data, over = tree(tmp_path)
     merged_view(data, over, where=tmp_path / 'view')

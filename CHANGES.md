@@ -97,6 +97,10 @@ PyNifly extension installed in Blender. esplib comes from pip.
   how many hairs had none. The FaceGen bake reads the fitted hair from the output folder, so it
   needn't be deployed first.
 
+- **An `--overlay` view is kept between runs** while nothing it was built from has changed, so a
+  second run starts in a moment instead of relinking thousands of files. Two runs at once share it.
+  Clearing an old view is safer: it never follows a folder link into Data, on any Python (before
+  3.12 it could, and delete Data's files through it), and a folder that isn't a view is refused.
 - **`--overlay DIR`** (sf_furrify, sf_racecheck, sf_tintbake): a folder laid out like Data whose
   files win over Data's, like a mod installed but not deployed. Run against an undeployed mod, or
   check FSFPlayer_HYENA while FOX is the deployed one. The tools read through a merged view made of

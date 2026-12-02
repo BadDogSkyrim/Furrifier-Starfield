@@ -26,6 +26,8 @@ def requires_assets(*roots):
     def wrap(fn):
         @functools.wraps(fn)
         def run():
+            if os.environ.get('FSF_FAST_TESTS'):           # pytest --fast (conftest.py)
+                pytest.skip("reads the unpacked assets (--fast)")
             missing = [ASSET_ROOTS[r] for r in roots if not os.path.isdir(ASSET_ROOTS[r])]
             if missing:
                 pytest.fail(f"asset folders missing: {missing}")

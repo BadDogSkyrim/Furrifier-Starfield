@@ -197,9 +197,10 @@ def test_two_copies_for_the_same_races_are_reported(fsf):
 CM = 'CM-MegaMod.esm'
 
 
-@pytest.mark.skipif(not (game_data() / CM).exists(), reason=f'{CM} not installed')
 def test_mod_changes_carried_forward():
     """CM-MegaMod overrides the trucker outfit (name, stats, mod slots): the override keeps them."""
+    if not (game_data() / CM).exists():       # not a skipif: that would build the view at import
+        pytest.skip(f'{CM} not installed')
     out, plugins, masters, (counts, _notes) = build(
         lambda data: load_order_for_plugin(data, CM) + ['FSF.esm'])
     armo = next(r for r in out.get_records_by_signature('ARMO') if r.editor_id == TRUCKER)

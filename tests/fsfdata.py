@@ -21,21 +21,20 @@ _view = []
 
 
 def game_data() -> Path:
-    """The game's Data folder with the FSF snapshot over it. Built once per test session: the first
-    process builds it and says so in FSF_TEST_VIEW, so the subprocesses it starts reuse it."""
+    """The game's Data folder with the FSF snapshot over it. merged_view keeps the view between
+    runs while nothing under it changes, and lets one process at a time build it, so concurrent
+    test runs share it. Never call this at import: collection would build the view."""
     if not _view:
-        if os.environ.get('FSF_TEST_VIEW') == str(VIEW) and VIEW.is_dir():
-            _view.append(VIEW)
-        else:
-            from fsftools.overlay import merged_view
-            from fsftools.plugin_loader import discover_data_dir
-            _view.append(merged_view(discover_data_dir(), SNAPSHOT, where=VIEW))
-            if TEST_PLUGIN.is_file():
-                linked = VIEW / TEST_PLUGIN.name
+        from fsftools.overlay import merged_view
+        from fsftools.plugin_loader import discover_data_dir
+        view = merged_view(discover_data_dir(), SNAPSHOT, where=VIEW)
+        if TEST_PLUGIN.is_file():
+            linked = view / TEST_PLUGIN.name
+            if not (linked.exists() and os.path.samefile(linked, TEST_PLUGIN)):
                 if linked.exists():           # a copy in Data for a CK bake: the fixture's wins
                     linked.unlink()
                 os.link(TEST_PLUGIN, linked)
-            os.environ['FSF_TEST_VIEW'] = str(VIEW)
+        _view.append(view)
     return _view[0]
 
 

@@ -46,6 +46,7 @@ relative to the file, so the folder works wherever it is deployed.
 
 ```
 python -m pytest                    # the tools; reads the game's Data folder
+python -m pytest --fast             # only the tests that need no game: seconds
 blender --background --python tests/blender/run_blender_tests.py      # uv_transfer in Blender
 ```
 
