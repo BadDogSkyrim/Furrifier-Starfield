@@ -97,6 +97,13 @@ PyNifly extension installed in Blender. esplib comes from pip.
   how many hairs had none. The FaceGen bake reads the fitted hair from the output folder, so it
   needn't be deployed first.
 
+- **The crowd manifests a race TOML names are checked, and a sex may have several.** A manifest
+  must be the race's own and say its sex (one without was taken for male). A sex's several
+  manifests (one recipe per UV layout, as the instructions say) are merged: their tails and beard
+  colours must agree. A newer manifest for the same race and sex beside one the TOML names, that
+  the TOML doesn't, is a warning: FSF's fox TOML named its female recipe's manifest from before
+  the recipe was renamed, and fox females wore the wolf's tails. sf_tintbake's manifests also say
+  which recipe wrote them.
 - **The race TOMLs and the scheme are checked at startup, every mistake listed at once**, before
   the load order is read. An unknown key or table names itself and the keys that exist (a morph
   range under `[race]` says where it belongs; `skin_tone` asks if you meant `skin_tones`). A

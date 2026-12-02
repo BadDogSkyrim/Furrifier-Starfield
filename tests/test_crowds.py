@@ -128,7 +128,7 @@ def manifest_file(tmp_path, sex, names):
     path = tmp_path / f'{sex}.json'
     nifs = {'average': 'a.nif', 'thin': 't.nif', 'overweight': 'o.nif'}
     path.write_text(json.dumps({
-        'sex': sex, 'tail': {'addon': 'Tail', 'nifs': {str(t): 'tail.nif' for _, t in names}},
+        'race': 'R', 'sex': sex, 'tail': {'addon': 'Tail', 'nifs': {str(t): 'tail.nif' for _, t in names}},
         'variants': [{'name': n, 'tone': t, 'head': n + '.nif', 'nifs': nifs} for n, t in names]}))
     return str(path)
 

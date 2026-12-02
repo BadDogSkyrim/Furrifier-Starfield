@@ -1260,7 +1260,7 @@ def bake(r, force=False, dry_run=False, log=print):
 
     if pngs:
         convert_dds(pngs, log)
-    result = {'race': r['race'], 'sex': r['sex'], 'variants': manifest}
+    result = {'race': r['race'], 'sex': r['sex'], 'recipe': r['_name'] + '.toml', 'variants': manifest}
     if 'beards' in r and r['beards'].get('colors'):
         result['beard_colors'] = r['beards']['colors']
     if opts.tail:

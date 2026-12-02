@@ -152,24 +152,82 @@ class CrowdPlan:
     warnings: List[str] = field(default_factory=list)
 
 
-def _read_manifests(cfg) -> Dict[str, dict]:
+def _read_manifests(cfg, warnings: Optional[List[str]] = None) -> Dict[str, dict]:
+    """{sex: manifest} from the race TOML's crowd_manifests. Each must be this race's and say its
+    sex. A sex may have several (one recipe per UV layout): they're merged into one, and must name
+    the same tail addon and beard colours. A newer manifest beside a named one, for the same race
+    and sex, that the TOML doesn't name is a warning: the TOML probably names a stale one."""
     if not cfg.crowd_manifests:
         raise CrowdError(f"{cfg.editorid}: has a crowd proportion but no crowd_manifests in its TOML")
-    found = {}
+    by_sex: Dict[str, list] = {}
     for path in cfg.crowd_manifests:
         if not Path(path).exists():
             raise CrowdError(f"{cfg.editorid}: crowd manifest {path} doesn't exist; bake with sf_tintbake")
         with open(path, encoding='utf-8') as f:
             manifest = json.load(f)
-        sex = manifest.get('sex', 'male')
-        if sex in found:
-            raise CrowdError(f"{cfg.editorid}: two {sex} crowd manifests")
-        found[sex] = manifest
-    missing = [s for s in MODEL if s not in found]
+        if manifest.get('race') != cfg.editorid:
+            raise CrowdError(f"{cfg.editorid}: crowd manifest {path} is {manifest.get('race')}'s, not this race's")
+        sex = manifest.get('sex')
+        if sex not in MODEL:
+            raise CrowdError(f"{cfg.editorid}: crowd manifest {path} says no sex (male or female); "
+                             f"bake it again with sf_tintbake")
+        by_sex.setdefault(sex, []).append((Path(path), manifest))
+    missing = [s for s in MODEL if s not in by_sex]
     if missing:
         raise CrowdError(f"{cfg.editorid}: no {' or '.join(missing)} crowd manifest; a head addon "
                          f"names both sexes' models")
-    return found
+    if warnings is not None:
+        _stale_manifests(cfg, by_sex, warnings)
+    return {sex: _merge_manifests(cfg.editorid, sex, found) for sex, found in by_sex.items()}
+
+
+def _merge_manifests(race: str, sex: str, found: list) -> dict:
+    """One sex's manifests as one: every variant, the tails' nifs together."""
+    if len(found) == 1:
+        return found[0][1]
+    merged = {'race': race, 'sex': sex, 'variants': []}
+    names = set()
+    for path, manifest in found:
+        for v in manifest['variants']:
+            if v['name'] in names:
+                raise CrowdError(f"{race}: crowd variant {v['name']!r} is in two {sex} manifests")
+            names.add(v['name'])
+            merged['variants'].append(v)
+        for key in ('beard_colors',):
+            if key in manifest:
+                if merged.setdefault(key, manifest[key]) != manifest[key]:
+                    raise CrowdError(f"{race}: the {sex} manifests name {key} {merged[key]} and {manifest[key]}; "
+                                     f"give their recipes the same")
+        tail = manifest.get('tail')
+        if tail is not None:
+            have = merged.setdefault('tail', {'addon': tail['addon'], 'nifs': {}})
+            if have['addon'] != tail['addon']:
+                raise CrowdError(f"{race}: the {sex} manifests name tail addons {have['addon']} and "
+                                 f"{tail['addon']}; one race wears one tail")
+            for tone, nif in tail.get('nifs', {}).items():
+                if have['nifs'].setdefault(tone, nif) != nif:
+                    raise CrowdError(f"{race}: the {sex} manifests bake tone {tone}'s tail as "
+                                     f"{have['nifs'][tone]} and {nif}")
+    return merged
+
+
+def _stale_manifests(cfg, by_sex: Dict[str, list], warnings: List[str]):
+    named = {p.resolve() for found in by_sex.values() for p, _ in found}
+    for sex, found in by_sex.items():
+        oldest = min(p.stat().st_mtime for p, _ in found)
+        for folder in {p.parent for p, _ in found}:
+            for other in sorted(folder.glob('*.variants.json')):
+                if other.resolve() in named or other.stat().st_mtime <= oldest:
+                    continue
+                try:
+                    with open(other, encoding='utf-8') as f:
+                        doc = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                if doc.get('race') == cfg.editorid and doc.get('sex') == sex:
+                    warnings.append(f"{cfg.editorid}: {other.name} is a newer {sex} crowd manifest than "
+                                    f"{', '.join(p.name for p, _ in found)}, which the race TOML names. "
+                                    f"Is the TOML naming a stale one?")
 
 
 def _pair_breed(cfg, breed, manifests, warnings) -> List[HeadPair]:
@@ -208,7 +266,7 @@ def crowd_plan(races, scheme) -> CrowdPlan:
         cfg = races.get(race_edid)
         if cfg is None:
             raise CrowdError(f"[proportions] names {race_edid}, which has no race definition")
-        manifests = _read_manifests(cfg)
+        manifests = _read_manifests(cfg, plan.warnings)
         breed_shares = whole_shares({b.name: b.weight for b in cfg.breeds}, f"{race_edid} breeds")
         if not breed_shares:
             raise CrowdError(f"{race_edid}: no breed has a weight above 0")
