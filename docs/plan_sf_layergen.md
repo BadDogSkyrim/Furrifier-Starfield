@@ -1,5 +1,7 @@
 # Fur Layer Generator — plan
 
+> Design history: the plan as it was written. The code, `Scheme.md` and `Race_TOML.md` say how the tools work now.
+
 A tool that takes a tree of hand-authored fur layers (base tints, cheek patches, muzzles,
 eyebrows, …) and produces every combination as a Starfield face-customization texture, in
 the game's format, ready to drop into a race's `postblenddetails` tree.

@@ -38,9 +38,12 @@ relative to the file, so the folder works wherever it is deployed.
 
 ## Docs
 
+- `docs/Scheme.md`: every table of `scheme.toml`, including `[run]`, the usual flags.
+- `docs/Race_TOML.md`: every key of a race TOML.
 - `docs/Crowd_Race_Instructions.md`: building a crowd race, end to end.
 - `docs/Designing_NPCs.md`: setting one NPC's look by hand in the scheme (`[npcs.<EditorID>]`, `--show`).
-- `docs/plan_*.md`: design notes.
+- `docs/plan_*.md`: design history: how the tools came to be. Where they disagree with the code or
+  the reference pages, the code and the reference pages are right.
 
 ## Tests
 

@@ -115,10 +115,12 @@ class SchemeConfig:
     # child npc_editorid -> parent npc_editorid, for children kinship can't place
     npcs: Dict[str, NpcDesign] = field(default_factory=dict)
     # npc_editorid -> the parts of its look set by hand; a design's race is also a pin
+    run: Dict[str, object] = field(default_factory=dict)
+    # [run]: the flags a usual run takes (sf_furrify.with_run_defaults checks them)
 
 
 SCHEME_KEYS = {'exclude_npcs', 'exclude', 'proportions', 'class_probabilities', 'npc_assignments',
-               'families', 'aliases', 'parents', 'npcs'}
+               'families', 'aliases', 'parents', 'npcs', 'run'}
 HUMAN = '_HUMAN'      # in weights and pins: leave the NPC a vanilla human
 
 
@@ -170,6 +172,10 @@ def load_scheme(path: Path) -> SchemeConfig:
         problems.append(f"[exclude]: unknown key {', '.join(sorted(unknown))}; it has npcs = [...]")
     cfg.exclude_npcs = list(raw.get('exclude_npcs', [])) + list(exclude.get('npcs', []))
     cfg.parents = dict(raw.get('parents', {}))
+    if not isinstance(raw.get('run', {}), dict):
+        problems.append("run must be a [run] table")
+    else:
+        cfg.run = dict(raw.get('run', {}))
     for edid, table in raw.get('npcs', {}).items():
         try:
             design = cfg.npcs[edid] = _design(edid, table)

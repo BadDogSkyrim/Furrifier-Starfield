@@ -97,6 +97,15 @@ PyNifly extension installed in Blender. esplib comes from pip.
   how many hairs had none. The FaceGen bake reads the fitted hair from the output folder, so it
   needn't be deployed first.
 
+- **The scheme's `[run]` table gives your usual flags**, so the usual run is just
+  `python sf_furrify.py`: `keep_hair`, `hair`, `facegen`, `crowd_skeleton`, `crowd_test`,
+  `ears_fixed`, `verbose` (true or false) and `out`, `assets`, `log` (paths, relative to the scheme).
+  A flag on the command line wins, and each switch has a `--no-` form to turn off one `[run]`
+  turns on (`--no-facegen`).
+- **A run ends with one line saying how it went:** `Done: no warnings.`, or how many WARNING and
+  ISSUE lines there were, or how many NPCs weren't written (listed as `NOT WRITTEN:` with the
+  reason, the first 20 of them). The families, quest copies,
+  children and sample NPCs go to the `--log` file, and to the screen with `--verbose`.
 - **The crowd manifests a race TOML names are checked, and a sex may have several.** A manifest
   must be the race's own and say its sex (one without was taken for male). A sex's several
   manifests (one recipe per UV layout, as the instructions say) are merged: their tails and beard

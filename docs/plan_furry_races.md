@@ -1,5 +1,7 @@
 # Furry Race Plan
 
+> Design history: the plan as it was written. The code, `Scheme.md` and `Race_TOML.md` say how the tools work now.
+
 Plan for using Starfield's mechanisms for furry races.
 
 # Vanilla setup

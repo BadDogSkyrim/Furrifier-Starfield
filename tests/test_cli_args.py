@@ -65,3 +65,59 @@ def test_a_mistake_in_the_files_is_an_error_line_not_a_traceback(tmp_path):
     assert run.returncode == 2, run.stdout + run.stderr
     assert 'ERROR:' in run.stdout and 'Broken.toml' in run.stdout, run.stdout
     assert 'Traceback' not in run.stdout + run.stderr
+
+
+# --- [run]: the usual flags, in the scheme ---------------------------------------------------------
+
+def test_the_scheme_s_run_table_gives_the_usual_flags(tmp_path):
+    """One file says what to do and how to run it: [run] in scheme.toml. A flag given on the
+    command line wins, and --no-<flag> turns off one [run] turns on."""
+    from sf_furrify import with_run_defaults
+    run = {'keep_hair': True, 'facegen': True, 'out': 'Out', 'assets': 'C:/Assets'}
+    args = with_run_defaults(parse_args([]), run, tmp_path)
+    assert args.keep_hair and args.facegen and not args.hair
+    assert args.out == tmp_path / 'Out', 'relative to the scheme'
+    assert args.assets == Path('C:/Assets')
+    args = with_run_defaults(parse_args(['--no-facegen', '--out', 'Elsewhere']), run, tmp_path)
+    assert not args.facegen and args.out == Path('Elsewhere')
+
+
+def test_hair_in_run_implies_keep_hair(tmp_path):
+    from sf_furrify import with_run_defaults
+    assert with_run_defaults(parse_args([]), {'hair': True}, tmp_path).keep_hair
+
+
+def test_an_unknown_run_key_is_an_error(tmp_path):
+    import pytest
+    from fsftools.errors import FurrifyError
+    from sf_furrify import with_run_defaults
+    with pytest.raises(FurrifyError, match='facegne.*facegen'):
+        with_run_defaults(parse_args([]), {'facegne': True}, tmp_path)
+    with pytest.raises(FurrifyError, match='facegen'):
+        with_run_defaults(parse_args([]), {'facegen': 'yes'}, tmp_path)
+
+
+def test_the_scheme_keeps_its_run_table(tmp_path):
+    from fsftools.config import load_scheme
+    (tmp_path / 'scheme.toml').write_text('[run]\nfacegen = true\n[proportions]\nR = 1\n', encoding='utf-8')
+    assert load_scheme(tmp_path / 'scheme.toml').run == {'facegen': True}
+
+
+# --- the last line ---------------------------------------------------------------------------------
+
+def test_the_run_ends_with_one_line_saying_how_it_went():
+    from fsftools.report import summary
+    assert summary(0, 0, 0) == 'Done: no warnings.'
+    assert summary(0, 3, 0).startswith('Done, with 3 warnings')
+    assert 'WARNING' in summary(0, 3, 0)
+    line = summary(1, 0, 2)
+    assert line.startswith('Done, but 2 NPCs were not written') and 'NOT WRITTEN' in line
+
+
+def test_warning_lines_are_counted(capsys):
+    from fsftools import report
+    with report.counting() as c:
+        print('  WARNING: a')
+        print('fine')
+        print('  ISSUE: b\n  WARNING: c')
+    assert c.warnings == 3

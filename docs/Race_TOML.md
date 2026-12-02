@@ -1,0 +1,101 @@
+# The race TOMLs: reference
+
+One file per furry race, in `Data\FSFTools\furrify\races\` (or the folder `--races` names). The
+furrifier reads every `*.toml` there. sf_tintbake reads the same file through a recipe's
+`race_config`, for the tones, breeds and beard chance.
+
+Everything is checked when the furrifier starts. An unknown key or table, a value of the wrong
+kind, or a name the race's plugins don't have stops the run, with every mistake listed at once.
+
+Three rules hold throughout:
+
+- **Chances are 0 to 1.** 1.0 is always, 0 never, 0.25 a quarter of the NPCs.
+- **Weights are relative.** 40 and 60 are 40% and 60%. 0 leaves something out without deleting it.
+- **Per-sex settings:** `X` serves both sexes, and `X_male` or `X_female` overrides it for one
+  sex. `skin_tones = [0, 1, 2]` with `skin_tones_female = [0, 1]` gives males 0-2 and females 0-1.
+
+## `[race]`
+
+| Key | Kind | What it is |
+|---|---|---|
+| `editorid` | name, **required** | the race's EditorID |
+| `plugin` | name, **required** | the plugin that defines it (`FSF.esm`) |
+| `crowd_race_editorid` | name | its crowd race, if it has crowds |
+| `child_race_editorid` | name | its child race, made by `sf_child_race` (`<X>Race` → `<X>ChildRace`) |
+| `child_skin_editorid` | name | the child race's skin, shared by the races that name it |
+| `crowd_manifests` | list of paths | sf_tintbake's `*.variants.json`, at least one per sex; a sex's several (one per UV layout) are merged. Relative to this file |
+| `tint_plugin` | path or plugin name | the player plugin holding the race's own tint lists; read, never a master. A path relative to this file, an absolute path, or a plugin name looked for in Data |
+| `skin_tones` (`_male`, `_female`) | list of numbers | the skin tones NPCs may roll, counted from 0. Default `[0]` |
+| `extra_parts` (`_male`, `_female`) | list of names | head parts the race's HEAD list doesn't carry (a tongue) |
+| `facial_hair` (`_male`, `_female`) | chance | the chance an NPC gets a facial-hair part. Unset is always, when the race has any. A miss also drops a vanilla beard. The crowd heads bake their beards at the same chance |
+
+A facial-hair part is a candidate only when its RNAM lists the race or its crowd race.
+
+## `[hair]`
+
+The hair fitted to this race's head (`--hair`), as EditorID globs, matched in any case.
+
+| Key | What it picks |
+|---|---|
+| `include` | the human hairs to fit; empty is all of them |
+| `exclude` | hairs left out even when `include` matches |
+| `crowd_include`, `crowd_exclude` | the same, for crowd hair and hat armors |
+
+## `[[tint_layers]]`
+
+One table per tint slot the race paints.
+
+| Key | Kind | What it is |
+|---|---|---|
+| `slot` | name, **required** | the AVM slot (`Dermaesthetic`, `Complexion1`, `ComplexionMask1`) |
+| `options` | list of names | keys of the slot's Simple group to pick from |
+| `probability` | chance | how often an NPC gets the layer. Default 1.0. `probability = 0` with `options = []` leaves the slot off |
+| `intensity` | 0.0-2.0 | a multiplier on the layer's opacity. 1.0 (the default) is the texture as painted, vanilla's usual; 2.0 doubles it |
+| `colors` | list of names | for a mask slot, which keys of its Modulation group to colour from; empty is all of them |
+
+## `[morph_defaults.<phenotype>]`
+
+How each face region's morph is rolled, per phenotype. The key written on the NPC is
+`<phenotype>_<region>`, and it must be one of the race's morph keys.
+
+```toml
+[morph_defaults.male_fox_md1]
+Chin = { min = 0.5, max = 1.0 }
+Neck = { chance = 0.5, min = 0.0, max = 0.5, skew = "low" }
+```
+
+| Setting | What it does |
+|---|---|
+| `chance` | 0-1, default 1.0. A miss leaves the key unwritten |
+| `min`, `max` | the value's range, within 0-1. Default 0-1 |
+| `skew` | `"even"` (the default), `"low"` (towards min) or `"high"` (towards max) |
+
+A region not listed isn't written. That matters for textures too: a region's weight picks its
+normal, rough and colour maps, and with no key it gets `<sex>_default`'s.
+
+## `[[breeds]]`
+
+Kinds within the race (red fox, fennec). Every NPC of the race rolls one.
+
+| Key | Kind | What it is |
+|---|---|---|
+| `name` | name, **required** | |
+| `weight` | weight | default 50 |
+| `phenotypes_male`, `phenotypes_female` | weights | the face types it may roll: `{ male_wolf_md1 = 50, male_wolf_md2 = 50 }` (or `[["male_wolf_md1", 50], ...]`) |
+| `skin_tone_override` (`_male`, `_female`) | list of numbers | the breed's tones, in place of the race's |
+| `crowd_heads` | list of globs | which crowd variants are this breed's, by name |
+
+A breed changes the race's morph ranges region by region:
+
+```toml
+[breeds.morphs.male_fox_md1]
+Ears = { min = 0.5, max = 0.8 }
+```
+
+and can add keys from another phenotype of the same sex, scaled so a region's total stays within
+1.0. Here a fennec breed's males get some of the red fox's nose:
+
+```toml
+[breeds.blend.male_fox_md1]
+Nose = { min = 0.2, max = 0.4 }      # male_fox_md1_Nose, on males whose own phenotype is another
+```

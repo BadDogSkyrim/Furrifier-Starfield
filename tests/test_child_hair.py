@@ -160,7 +160,7 @@ def furrified(fitted):
     data, races, out, _ = fitted
     cmd = [sys.executable, str(ROOT / 'sf_furrify.py'), '--data', str(data), '--plugin', 'FSF.esm',
            '--out', str(out / 'FSFNPC.esm'), '--scheme', str(SCHEME), '--builtin', str(BUILTIN),
-           '--races', str(races), '--assets', tt.SF_ASSETS, '--hair', '--keep-hair',
+           '--races', str(races), '--assets', tt.SF_ASSETS, '--hair', '--keep-hair', '--verbose',   # the children listing
            *[x for e in [*KIDS, 'UC_NA_MamaKatz'] for x in ('--only', e)]]
     proc = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
     assert proc.returncode == 0, proc.stdout + proc.stderr

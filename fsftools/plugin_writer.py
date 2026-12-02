@@ -114,7 +114,7 @@ def write_output(out_path: Path, changes: List[NpcChange], plugins, masters: Lis
 
     print(f"Wrote {out_path}: {written} NPC overrides, {len(errors)} errors")
     for line in errors[:20]:
-        print(f"  ERROR {line}")
+        print(f"  NOT WRITTEN: {line}")
     if len(errors) > 20:
         print(f"  ... and {len(errors) - 20} more")
     return written, len(errors)

@@ -1,5 +1,7 @@
 # Starfield Furrifier — Project Plan
 
+> Design history: the plan as it was written. The code, `Scheme.md` and `Race_TOML.md` say how the tools work now.
+
 A single tool that turns Starfield's human NPCs into furry NPCs — crowd and individual
 together, designed for multiple species.
 

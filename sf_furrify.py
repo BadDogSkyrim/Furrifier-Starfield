@@ -22,6 +22,7 @@ from pathlib import Path
 from fsftools.classify import Classifier
 from fsftools.probability import RaceAssigner
 from fsftools.config import load_scheme, load_builtin, load_races
+from fsftools import report
 from fsftools.errors import FurrifyError
 from fsftools.plugin_loader import (discover_data_dir, load_order_for_plugin,
                            load_full_order, load_plugins, npc_sex)
@@ -55,7 +56,10 @@ TOOLS_DATA = Path('FSFTools') / 'furrify'
 
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(description="Starfield Furrifier")
+    p = argparse.ArgumentParser(
+        description="Starfield Furrifier",
+        epilog="The scheme's [run] table gives the usual flags (keep_hair = true, out = \"...\"); a flag "
+               "here wins, and --no-<flag> turns one off.")
     p.add_argument('--scheme', type=Path, default=None,
                    help=f'Scheme TOML (probabilities, pins, excludes). Default: Data\\{TOOLS_DATA}\\scheme.toml')
     p.add_argument('--builtin', type=Path, default=HERE / 'fsftools' / 'builtin.toml',
@@ -75,21 +79,21 @@ def parse_args(argv=None):
     p.add_argument('--only', action='append', default=[], metavar='GLOB',
                    help='Only furrify NPCs whose EditorID matches (repeatable), and leave crowds '
                         'alone unless --crowd-test; for test plugins')
-    p.add_argument('--crowd-test', action='store_true',
+    p.add_argument('--crowd-test', action=argparse.BooleanOptionalAction, default=None,
                    help='Also write test NPCs, one per sex and body type, and a console batch that '
                         'places them: bat fsfnpc_crowd')
-    p.add_argument('--crowd-skeleton', action='store_true',
+    p.add_argument('--crowd-skeleton', action=argparse.BooleanOptionalAction, default=None,
                    help='Copy the crowd skeleton with tail bones over vanilla\'s, in the output folder')
-    p.add_argument('--facegen', action='store_true',
+    p.add_argument('--facegen', action=argparse.BooleanOptionalAction, default=None,
                    help='Also bake each NPC\'s FaceGen, in the output folder')
-    p.add_argument('--hair', action='store_true',
+    p.add_argument('--hair', action=argparse.BooleanOptionalAction, default=None,
                    help='Fit the human hair to each race\'s head first, into the output folder and its '
                         'hair plugin (only the hairs whose sources changed are fitted again); '
                         'implies --keep-hair')
     p.add_argument('--hair-only', action='store_true', help='Fit the hair and stop')
-    p.add_argument('--ears-fixed', action='store_true',
+    p.add_argument('--ears-fixed', action=argparse.BooleanOptionalAction, default=None,
                    help='The fitted hair doesn\'t follow the ears (default: it does)')
-    p.add_argument('--keep-hair', action='store_true',
+    p.add_argument('--keep-hair', action=argparse.BooleanOptionalAction, default=None,
                    help='Furrified NPCs keep their own hair, fitted to the race\'s head where the load '
                         'order has a fitted copy (--hair makes them), and crowds their outfit\'s hair '
                         'list. Without it or --hair, they get no hair')
@@ -120,8 +124,12 @@ def main():
     if args.log:
         from fsftools import tee
         tee.start(args.log)
+        args.logging = True
     try:
-        return run(args)
+        with report.counting() as counted:
+            code = run(args)
+        print(report.summary(code, counted.warnings, getattr(args, 'refused', 0)))
+        return code
     except (ValueError, OSError) as e:
         # A mistake in the files or a file that isn't there (FurrifyError and its kin): one line.
         # Anything else is a bug, and keeps its traceback.
@@ -142,8 +150,6 @@ def run(args):
     if args.overlay:
         from fsftools.overlay import overlay_roots
         data_dir = Path(overlay_roots([data_dir], args.overlay)[0][0])
-    out_dir, out_name = resolve_out(args.out, data_dir)
-    print(f"Output: {out_dir / out_name}")
     if args.scheme is None:
         args.scheme = Path(data_dir) / TOOLS_DATA / 'scheme.toml'
     if args.races is None:
@@ -153,12 +159,15 @@ def run(args):
             print(f"ERROR: no {what} at {path}")
             return 2
 
-    # Load configuration
-    try:
-        scheme = load_scheme(args.scheme)
-    except ValueError as e:
-        print(f"ERROR: {args.scheme}: {e}")
-        return 2
+    # Load configuration. The scheme's [run] gives the flags the command line left out.
+    scheme = load_scheme(args.scheme)
+    with_run_defaults(args, scheme.run, args.scheme.parent)
+    if args.log and not getattr(args, 'logging', False):
+        from fsftools import tee
+        tee.start(args.log)                # from [run]: the lines above are only on the terminal
+    out_dir, out_name = resolve_out(args.out, data_dir)
+    print(f"Scheme: {args.scheme}")
+    print(f"Output: {out_dir / out_name}")
     builtin = load_builtin(args.builtin)
     races = load_races(args.races)
     # Every mistake in the files, listed at once, before anything is loaded.
@@ -351,7 +360,7 @@ def run(args):
     for r, n in sorted(race_counts.items(), key=lambda x: -x[1]):
         print(f"  {r}: {n}")
 
-    print_kinship(kin, assigner, final)
+    report.detail(kinship_text(kin, assigner, final), args.verbose)
     designed = [c for c in individual_changes if c.designed]
     if designed:
         print("\nDesigned NPCs:")
@@ -368,12 +377,10 @@ def run(args):
     if no_config:
         print(f"{no_config} skipped: their race has no config")
 
-    # Show samples
-    print("\nSample individual changes:")
-    for c in individual_changes[:10]:
-        print(f"  {c.npc_editorid} -> {c.new_race_edid}/{c.breed_name} tone={c.new_ston} "
-              f"{c.phenotype} parts={[h.editor_id for h in c.head_parts]} "
-              f"tints={[t.option for t in c.tints]}")
+    report.detail('\nSample individual changes:\n' + '\n'.join(
+        f"  {c.npc_editorid} -> {c.new_race_edid}/{c.breed_name} tone={c.new_ston} "
+        f"{c.phenotype} parts={[h.editor_id for h in c.head_parts]} "
+        f"tints={[t.option for t in c.tints]}" for c in individual_changes[:10]), args.verbose)
 
     if args.show:
         from fsftools.npc_design import show
@@ -488,7 +495,42 @@ def run(args):
         for line in problems:
             print(f"  WARNING: {line}")
 
+    args.refused = errors              # a count; write_output listed them (NOT WRITTEN)
     return 1 if errors else 0
+
+
+# [run] in the scheme: the flags a usual run takes. Paths are relative to the scheme. What finds
+# the scheme itself (--data, --overlay, --scheme, --races, --plugin) can't be in it.
+RUN_PATHS = ('out', 'assets', 'log')
+RUN_SWITCHES = ('keep_hair', 'hair', 'facegen', 'crowd_skeleton', 'crowd_test', 'ears_fixed', 'verbose')
+
+
+def with_run_defaults(args, run: dict, base: Path):
+    """args with the scheme's [run] filling what the command line left out. Returns args."""
+    import difflib
+    known = RUN_PATHS + RUN_SWITCHES
+    for key, value in (run or {}).items():
+        if key not in known:
+            close = difflib.get_close_matches(key, known, n=1)
+            raise FurrifyError(f"[run] {key} isn't a setting" + (f"; did you mean {close[0]}?" if close else '')
+                               + f" [run] takes {', '.join(known)}")
+        if key in RUN_PATHS:
+            if not isinstance(value, str) or not value:
+                raise FurrifyError(f"[run] {key} = {value!r} must be a path")
+            if getattr(args, key) is None:
+                setattr(args, key, base / value)
+        else:
+            if not isinstance(value, bool):
+                raise FurrifyError(f"[run] {key} = {value!r} must be true or false")
+            if getattr(args, key) is None or (key == 'verbose' and not args.verbose):
+                setattr(args, key, value)
+    for key in RUN_SWITCHES:
+        if getattr(args, key) is None:
+            setattr(args, key, False)
+    # Fitting the hair is for wearing it: --hair alone used to fit it and put it on no one.
+    if args.hair:
+        args.keep_hair = True
+    return args
 
 
 def matches(edid, globs) -> bool:
@@ -514,9 +556,12 @@ def designs_by_npc(scheme, kin, problems):
     return out
 
 
-def print_kinship(kin, assigner, final):
+def kinship_text(kin, assigner, final) -> str:
     """Every surname family and quest-copy group with its members and races, then every child:
     where its race came from. Only NPCs this run assigned (--only narrows it)."""
+    lines = []
+    print = lines.append            # noqa: A001 -- the listing is text for report.detail
+
     def race(e):
         return final[e].replace('Race', '') if e in final else None
 
@@ -536,6 +581,7 @@ def print_kinship(kin, assigner, final):
         for e in kids:
             where = kin.group_of.get(e) or assigner.why.get(e, '?')
             print(f"  {e} -> {race(e)} ({where})")
+    return '\n'.join(lines)
 
 
 if __name__ == '__main__':
