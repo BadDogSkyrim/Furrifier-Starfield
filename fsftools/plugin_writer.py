@@ -22,27 +22,16 @@ def _plugin_name(plugin) -> str:
     return Path(plugin.file_path).name
 
 
-def _output_form_id(rec, masters: List[str]) -> int:
-    """rec's FormID as the output plugin writes it: its home file as a master of ours, numbered
-    the Starfield way (fsftools.formids)."""
-    from fsftools import formids
-    home, obj = formids.decode(int(rec.form_id.value), rec.plugin)
-    enc = formids.encoder_for(masters, rec.plugin.plugin_set)
-    if enc.index(home) is None:
-        raise ValueError(f"{rec.editor_id} lives in {home}, which is not a master of the output")
-    return enc.ref(home, obj)
-
-
 def write_output(out_path: Path, changes: List[NpcChange], plugins, masters: List[str],
                  data_dir: Path = None, verbose: bool = False, extend: Optional[Callable] = None):
     """Create the output ESM with NPC_ overrides.
 
     plugins: the loaded PluginSet (for resolving race FormIDs)
-    masters: master list for the output plugin; grows if a winning record needs another file
+    masters: the output's first masters; it adds any a winning record needs
     data_dir: game Data directory (for loading string tables)
-    extend: called with the plugin before it's saved, to add other records
+    extend: called with the OutputPlugin before it's saved, to add other records
     """
-    from esplib.plugin import Plugin
+    from fsftools.output_plugin import OutputPlugin
     from fsftools.string_table import load_all_string_tables
 
     # String IDs belong to the plugin holding the record, so each has its own table.
@@ -57,20 +46,8 @@ def write_output(out_path: Path, changes: List[NpcChange], plugins, masters: Lis
                 print(f"  WARNING: no string table for {stem}: its FULL/SHRT will use the EditorID")
         return tables[stem]
 
-    # Create output plugin (manual construction — esplib has no sf1 schema)
-    out = Plugin()
-    out.file_path = Path(out_path)
-    out.header.version = 0.96  # Starfield
-    out.header.masters = list(masters)
-    out.header.master_sizes = [0] * len(masters)
-    out.header.is_esl = True
-    out.header.is_esm = True
-    # NOT localized — we delocalize FULL/SHRT to inline strings per NPC
-    out.header.author = 'Bad Dog (SF Furrifier)'
-    out.header.next_object_id = 0x800
-
-    from fsftools import formids
-    formids.encoder_for(masters, plugins)          # the masters' kinds come from the load order
+    # Not localized: FULL/SHRT are delocalized to inline strings per NPC.
+    output = OutputPlugin.new(out_path, plugins, masters, 'Bad Dog (SF Furrifier)')
 
     # Resolve race FormIDs once
     race_ids: Dict[str, int] = {}
@@ -79,35 +56,25 @@ def write_output(out_path: Path, changes: List[NpcChange], plugins, masters: Lis
             race_rec = plugins.get_record_by_edid('RACE', change.new_race_edid)
             if race_rec is None:
                 raise ValueError(f"race {change.new_race_edid} not found in load order")
-            race_ids[change.new_race_edid] = _output_form_id(race_rec, masters)
+            race_ids[change.new_race_edid] = output.ref_to(race_rec)
 
-    remapper = Remapper(masters, plugins)
+    remapper = Remapper(output)
     written = 0
     errors = []
     for change in changes:
-        before = len(masters)
         try:
-            out.add_record(_build_override(change, race_ids, strings_for, masters, remapper))
+            with output.tentative():        # masters a refused NPC added are taken back
+                output.add_record(_build_override(change, race_ids, strings_for, output, remapper))
             written += 1
             change.written = True
             if verbose:
                 print(f"  {change.npc_editorid} -> {change.new_race_edid}/{change.breed_name}")
         except ValueError as e:
-            # Masters this NPC added are last in the list, and nothing written refers to them.
-            del masters[before:]
             errors.append(f"{change.npc_editorid}: {e}")
 
-    out.header.masters = list(masters)
-    out.header.master_sizes = [0] * len(masters)
     if extend:
-        extend(out)
-    formids.settle(out, plugins)                    # esplib stamps our own FormIDs at save
-    # Saved whole or not at all: a stopped run leaves the last plugin, never half of one.
-    from fsftools import safe_write
-    with safe_write.replacing(out_path) as scratch:
-        out.save(scratch)
-        # Post-save: patch the light flag for Starfield (0x200 -> 0x100)
-        _patch_sf_light_flag(scratch)
+        extend(output)
+    output.save()
 
     print(f"Wrote {out_path}: {written} NPC overrides, {len(errors)} errors")
     for line in errors[:20]:
@@ -117,7 +84,7 @@ def write_output(out_path: Path, changes: List[NpcChange], plugins, masters: Lis
     return written, len(errors)
 
 
-def _build_override(change: NpcChange, race_ids, strings_for, masters: List[str], remapper):
+def _build_override(change: NpcChange, race_ids, strings_for, output, remapper):
     """The override for one NPC, from its winning record wherever that is."""
     source = change.source
     npc = source.copy()
@@ -143,7 +110,7 @@ def _build_override(change: NpcChange, race_ids, strings_for, masters: List[str]
     # Drop WNAM so the race skin applies
     subs[:] = [s for s in subs if s.signature != 'WNAM']
 
-    _write_head_parts(npc, change, masters)
+    _write_head_parts(npc, change, output)
     _write_appearance_block(npc, change)
     _write_tail(npc, change)
     assert not npc.modified, change.npc_editorid  # see the module docstring
@@ -155,7 +122,7 @@ def _new_sub(sig: str, data: bytes):
     return SubRecord(sig, data)
 
 
-def _write_head_parts(npc, change, masters):
+def _write_head_parts(npc, change, output):
     """Head parts are PNAMs on an NPC_ (HEAD is the RACE's signature). A sorted array in the spec."""
     subs = npc.subrecords
     sigs = [s.signature for s in subs]
@@ -165,7 +132,7 @@ def _write_head_parts(npc, change, masters):
         at = next((i for i, s in enumerate(sigs) if s in _AFTER_PNAM), None)
         if at is None:
             raise ValueError("no place for head parts: no ZNAM or NAM5")
-    ids = sorted({_output_form_id(h, masters) for h in change.head_parts})
+    ids = sorted({output.ref_to(h) for h in change.head_parts})
     kept_before = [s for s in subs[:at] if s.signature != 'PNAM']
     kept_after = [s for s in subs[at:] if s.signature != 'PNAM']
     subs[:] = kept_before + [_new_sub('PNAM', struct.pack('<I', i)) for i in ids] + kept_after
@@ -245,14 +212,3 @@ def _clear_traits_template(npc):
         flags &= ~0x0001  # clear Traits bit
         struct.pack_into('<H', data, 14, flags)
         acbs.data = bytes(data)
-
-
-def _patch_sf_light_flag(path: Path):
-    """Post-save: replace esplib's FO4 light flag (0x200) with SF's (0x100)."""
-    with open(path, 'r+b') as f:
-        head = f.read(12)
-        flags = struct.unpack_from('<I', head, 8)[0]
-        # Clear FO4 ESL (0x200), set SF master (0x01) + light (0x100)
-        new_flags = (flags & ~0x200) | 0x101
-        f.seek(8)
-        f.write(struct.pack('<I', new_flags))

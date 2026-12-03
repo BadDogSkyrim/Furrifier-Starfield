@@ -32,25 +32,18 @@ HELMET = 'AA_Spacesuit_CrimsonFleet_Charger_Helmet'
 FOX_HELMET = 'FSFCanine_' + HELMET
 
 
-def new_output(masters):
-    from esplib.plugin import Plugin
-    out = Plugin()
-    out.header.version = 0.96
-    out.header.masters = list(masters)
-    out.header.master_sizes = [0] * len(masters)
-    out.header.is_esm = True
-    out.header.next_object_id = 0x800
-    return out
+def new_output(plugins, masters):
+    from fsftools.output_plugin import OutputPlugin
+    return OutputPlugin.new(None, plugins, masters, 'tests', light=False)
 
 
 def build(order_for):
     data = game_data()
     order = order_for(data)
     plugins = load_plugins(data, order)
-    masters = ['Starfield.esm', 'FSF.esm']
-    out = new_output(masters)
-    result = add_race_pieces(out, plugins, order, masters, data, RACES)
-    return out, plugins, masters, result
+    output = new_output(plugins, ['Starfield.esm', 'FSF.esm'])
+    result = add_race_pieces(output, plugins, order, data, RACES)
+    return output.plugin, plugins, output.masters, result
 
 
 @pytest.fixture(scope='module')
@@ -117,7 +110,7 @@ def test_helmet_follows_the_human_helmet(fsf, copies):
     """On vanilla's outfit, so it holds whatever FSF.esm itself overrides."""
     _out, plugins, masters, _result = fsf
     vanilla = plugins.get_plugin('Starfield.esm').get_record_by_editor_id(HELMET_ARMO)
-    pairs = addons(_with_copies(vanilla, vanilla.plugin, copies, masters, None))
+    pairs = addons(_with_copies(vanilla, vanilla.plugin, copies, new_output(plugins, masters), None))
     human = plugins.get_record_by_edid('ARMA', HELMET)
     at = [m for _i, m in pairs].index(ref(masters, human))
     assert pairs[at + 1] == (pairs[at][0], ref(masters, plugins.get_record_by_edid('ARMA', FOX_HELMET)))
@@ -150,9 +143,9 @@ def test_counts_and_notes(fsf):
 
 def test_rerun_adds_no_second_copy(fsf, copies):
     """An outfit that already lists the copy after the human piece (another patch did it) is left."""
-    out, _plugins, masters, _result = fsf
+    out, plugins, masters, _result = fsf
     armo = next(r for r in out.get_records_by_signature('ARMO') if r.editor_id == TRUCKER)
-    assert _with_copies(armo, armo.plugin, copies, masters, None) is None
+    assert _with_copies(armo, armo.plugin, copies, new_output(plugins, masters), None) is None
 
 
 def _as_races(rec, race_recs):

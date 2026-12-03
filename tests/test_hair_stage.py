@@ -261,7 +261,7 @@ def test_a_plugin_numbered_past_the_light_range_is_repaired(fitted):
     """A hair plugin written before the fix -- own records 3D9B1 and up, next object ID after
     them -- is renumbered into 800-FFF on the next run, its references following."""
     from esplib import Plugin
-    from fsftools.plugin_writer import _patch_sf_light_flag
+    from fsftools.output_plugin import patch_sf_light_flag
     from esplib.utils import FormID
     tmp, out, _ = fitted
     path = out / 'FSFHair.esm'
@@ -283,7 +283,7 @@ def test_a_plugin_numbered_past_the_light_range_is_repaired(fitted):
                     sr.data = moved[v].to_bytes(4, 'little')
     plugin.header.next_object_id = 0x3D9B1 + len(moved)
     plugin.save(str(path))
-    _patch_sf_light_flag(path)
+    patch_sf_light_flag(path)
     broken, _ = records(path)
     assert max(own_ids(broken).values()) > 0xFFF and not references_resolve(broken)
 

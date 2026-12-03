@@ -20,14 +20,15 @@ esplib still reads it as the plugin's own.
 
 So a FormID's top byte is NOT the master's position once a plugin has a small or medium master
 (FSFHair.esm, SFBGS003.esm...). Writing positions pointed FSFNPC.esm's hair at SFBGS00D's records.
-Every FSFTools reader and writer goes through here, so there's one encoding.
+Every FSFTools reader goes through here, and every writer through fsftools.output_plugin, so
+there's one encoding.
 
 Appending a master never changes how the earlier ones are written. The plugin's own prefix does
 change, when a master of the plugin's own kind is appended (a small master, for a small plugin),
 so write own references once the masters have settled.
 """
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Tuple
 
 
 def file_name(plugin) -> str:
@@ -89,73 +90,19 @@ def could_be_reference(value: int, plugin) -> bool:
     return 1 <= hi <= plugin.full_master_count() and value & 0xFFFFFF >= 0x800
 
 
-class Encoder:
-    """Writes FormIDs for a plugin whose master list is `masters`: a list the caller keeps, which
-    may grow. A master's kind comes from its header, through `plugins` (the PluginSet)."""
-
-    def __init__(self, masters: List[str], plugins):
-        from esplib import Plugin
-        self.masters = masters
-        self._codec = Plugin()
-        self._codec.header.version = 0.96
-        self._codec.header.masters = masters          # the same list: appends show
-        self._codec.plugin_set = plugins
-
-    def index(self, name: str) -> Optional[int]:
-        lowered = [m.lower() for m in self.masters]
-        return lowered.index(name.lower()) if name.lower() in lowered else None
-
-    def at(self, index: int, obj: int) -> int:
-        """A reference to object `obj` of the master at position `index` in the list."""
-        from esplib.exceptions import PluginError
-        try:
-            return self._codec.encode_form_id(index, obj)
-        except PluginError as e:
-            raise ValueError(str(e)) from None
-
-    def ref(self, name: str, obj: int) -> int:
-        """A reference to object `obj` of master `name`, which must be in the list."""
-        i = self.index(name)
-        if i is None:
-            raise ValueError(f"{name} is not a master of the output")
-        return self.at(i, obj)
-
-    def own(self, obj: int, kind: str) -> int:
-        """A reference to the plugin's own object `obj`, by the masters as they are now. `kind`:
-        the plugin's own kind, 'full', 'small' or 'medium' (Plugin.own_kind): a small plugin's own
-        records are FE + its count of small masters, a medium one's FD + its medium count."""
-        from esplib.exceptions import PluginError
-        self._codec.header.is_esl = kind == 'small'
-        self._codec.header.is_medium = kind == 'medium'
-        try:
-            return self._codec.encode_form_id(None, obj)
-        except PluginError as e:
-            raise ValueError(str(e)) from None
-
-    def kind(self, name: str) -> str:
-        return self._codec.master_kind(name)
-
-    def reencode(self, value: int, source) -> int:
-        """A FormID read from `source`, as this plugin writes it. Its home must be a master."""
-        name, obj = decode(value, source)
-        return self.ref(name, obj)
-
-
-_encoders = {}
-
-
-def encoder_for(masters: List[str], plugins) -> Encoder:
-    """The Encoder for this master list (the same list object), made once."""
-    found = _encoders.get(id(masters))
-    if found is None or found.masters is not masters:
-        found = _encoders[id(masters)] = Encoder(masters, plugins)
-    return found
+def master_kind(name: str, plugins) -> str:
+    """'full', 'small' or 'medium': a master's kind, from its header in the load order (`plugins`,
+    the PluginSet) or where the load order finds plugins."""
+    from esplib import Plugin
+    probe = Plugin()
+    probe.header.version = 0.96
+    probe.plugin_set = plugins
+    return probe.master_kind(name)
 
 
 def settle(out, plugins) -> None:
     """Tell `out` each master's kind, before it's saved: esplib stamps the plugin's own FormIDs at
     save time, and in Starfield that needs the masters' kinds. The masters are in Data,
     not beside an output written somewhere else."""
-    enc = Encoder(list(out.header.masters), plugins)
     for name in out.header.masters:
-        out.set_master_kind(name, enc.kind(name))
+        out.set_master_kind(name, master_kind(name, plugins))

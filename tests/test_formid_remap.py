@@ -57,8 +57,14 @@ DLC = FakePlugin('SFBGS00D.esm', ['starfield.esm'])
 LATE = FakePlugin('SFBGS050.esm', ['starfield.esm', 'sfbgs00d.esm'])
 
 
+def remapper_for(*plugins):
+    """A remapper for a new output mastering Starfield.esm and FSF.esm."""
+    from fsftools.output_plugin import OutputPlugin
+    return Remapper(OutputPlugin.new(None, FakeSet(*plugins), ['Starfield.esm', 'FSF.esm'], 'tests'))
+
+
 def remapper():
-    return Remapper(['Starfield.esm', 'FSF.esm'], FakeSet(VANILLA, FSF, DLC, LATE))
+    return remapper_for(VANILLA, FSF, DLC, LATE)
 
 
 def test_a_vanilla_reference_is_unchanged_whatever_the_case_of_the_name():
@@ -137,7 +143,7 @@ def fields(value):
 
 
 def test_each_kind_of_field_is_rewritten():
-    r = Remapper(['Starfield.esm', 'FSF.esm'], FakeSet(VANILLA, FSF, DLC))
+    r = remapper_for(VANILLA, FSF, DLC)
     npc = FakeNpc(DLC, 0x01000A00, [
         FakeSub('DOFT', fields(0x01000A01)),
         FakeSub('KWDA', fields(0x01000A02) + fields(0x00000005)),
@@ -167,7 +173,7 @@ def obts(includes, properties, keywords=()):
 
 
 def test_an_object_template_s_references_are_rewritten():
-    r = Remapper(['Starfield.esm', 'FSF.esm'], FakeSet(VANILLA, FSF, DLC))
+    r = remapper_for(VANILLA, FSF, DLC)
     npc = FakeNpc(DLC, 0x01000A00, [FakeSub('OBTS', obts([0x01000B02, 0x00000005],
                                                          [(4, 0x01000B03), (6, 0x01000B04), (1, 0x01000B05)]))])
     remap_npc(npc, r)
@@ -178,7 +184,7 @@ def test_an_object_template_s_references_are_rewritten():
 def test_an_object_template_s_keywords_are_rewritten():
     """A one-byte keyword count, the keywords, then two bytes before the includes (6577 OBTS in the
     load order add up this way, 1440 with a keyword, every one a KYWD)."""
-    r = Remapper(['Starfield.esm', 'FSF.esm'], FakeSet(VANILLA, FSF, DLC))
+    r = remapper_for(VANILLA, FSF, DLC)
     npc = FakeNpc(DLC, 0x01000A00, [FakeSub('OBTS', obts([0x01000B02], [(4, 0x01000B03)],
                                                          keywords=[0x01000B06, 0x00000008]))])
     remap_npc(npc, r)
@@ -187,7 +193,7 @@ def test_an_object_template_s_keywords_are_rewritten():
 
 
 def test_an_object_template_that_does_not_add_up_stops_that_npc():
-    r = Remapper(['Starfield.esm', 'FSF.esm'], FakeSet(VANILLA, FSF, DLC))
+    r = remapper_for(VANILLA, FSF, DLC)
     wrong_count = bytearray(obts([], []))
     wrong_count[15] = 1
     for data in (obts([1], []) + b'\0', bytes(wrong_count)):
@@ -197,7 +203,7 @@ def test_an_object_template_that_does_not_add_up_stops_that_npc():
 
 
 def test_properties_hold_an_actor_value_and_a_curve_table():
-    r = Remapper(['Starfield.esm', 'FSF.esm'], FakeSet(VANILLA, FSF, DLC))
+    r = remapper_for(VANILLA, FSF, DLC)
     value = struct.pack('<f', 5.0)
     npc = FakeNpc(DLC, 0x01000A00, [FakeSub('PRPS', fields(0x01000C01) + value + fields(0x01000C02))])
     remap_npc(npc, r)
@@ -205,7 +211,7 @@ def test_properties_hold_an_actor_value_and_a_curve_table():
 
 
 def test_a_number_the_definition_says_is_a_number_is_left_alone():
-    r = Remapper(['Starfield.esm', 'FSF.esm'], FakeSet(VANILLA, FSF, DLC))
+    r = remapper_for(VANILLA, FSF, DLC)
     npc = FakeNpc(DLC, 0x01000A00, [FakeSub('ACBS', fields(0x01010023))])
     remap_npc(npc, r)
     assert npc.subrecords[0].data == fields(0x01010023)
@@ -215,7 +221,7 @@ def test_ai_data_is_bytes_not_references():
     """AIDT is seven one-byte numbers (aggression, confidence, energy, morality, mood,
     assistance, a flag). Read as a word, energy 50 and morality 1 look like a DLC reference;
     25 companions and crew were refused for it."""
-    r = Remapper(['Starfield.esm', 'FSF.esm'], FakeSet(VANILLA, FSF, DLC))
+    r = remapper_for(VANILLA, FSF, DLC)
     aidt = bytes([1, 2, 50, 1, 4, 3, 0])
     npc = FakeNpc(DLC, 0x01000A00, [FakeSub('AIDT', aidt)])
     remap_npc(npc, r)
@@ -224,14 +230,14 @@ def test_ai_data_is_bytes_not_references():
 
 def test_a_reference_in_a_subrecord_we_do_not_know_stops_that_npc():
     """A missed reference would quietly point at something else in the game."""
-    r = Remapper(['Starfield.esm', 'FSF.esm'], FakeSet(VANILLA, FSF, DLC))
+    r = remapper_for(VANILLA, FSF, DLC)
     npc = FakeNpc(DLC, 0x01000A00, [FakeSub('XXXX', fields(0x01000A01))])
     with pytest.raises(ValueError, match='XXXX'):
         remap_npc(npc, r)
 
 
 def test_a_wrong_sized_field_stops_that_npc():
-    r = Remapper(['Starfield.esm', 'FSF.esm'], FakeSet(VANILLA, FSF, DLC))
+    r = remapper_for(VANILLA, FSF, DLC)
     npc = FakeNpc(DLC, 0x01000A00, [FakeSub('CNTO', b'\0' * 7)])
     with pytest.raises(ValueError, match='CNTO'):
         remap_npc(npc, r)
@@ -381,15 +387,19 @@ def test_a_refused_npc_takes_back_the_masters_it_added(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from fsftools import formids, plugin_writer
 
-    def build(change, race_ids, strings_for, masters, remapper):
-        masters.append('Extra.esm')                # a reference found before the refusal
+    from fsftools.output_plugin import OutputPlugin
+
+    def build(change, race_ids, strings_for, output, remapper):
+        output.add_master('Extra.esm')             # a reference found before the refusal
         raise ValueError('refused')
+    saved = []
     monkeypatch.setattr(plugin_writer, '_build_override', build)
-    monkeypatch.setattr(plugin_writer, '_output_form_id', lambda rec, masters: 0x01000800)
-    monkeypatch.setattr(formids, 'settle', lambda out, plugins: None)
+    monkeypatch.setattr(OutputPlugin, 'ref_to', lambda self, rec: 0x01000800)
+    monkeypatch.setattr(OutputPlugin, 'save', lambda self: saved.append(list(self.masters)))
+    monkeypatch.setattr(formids, 'master_kind', lambda name, plugins: 'full')
     plugins = SimpleNamespace(get_record_by_edid=lambda sig, edid: object())
-    masters = ['Starfield.esm', 'FSF.esm']
     change = SimpleNamespace(npc_editorid='Someone', new_race_edid='FSFFoxRace', written=False)
-    written, errors = plugin_writer.write_output(tmp_path / 'Out.esm', [change], plugins, masters)
+    written, errors = plugin_writer.write_output(tmp_path / 'Out.esm', [change], plugins,
+                                                 ['Starfield.esm', 'FSF.esm'])
     assert written == 0 and errors and not change.written
-    assert masters == ['Starfield.esm', 'FSF.esm']
+    assert saved == [['Starfield.esm', 'FSF.esm']]

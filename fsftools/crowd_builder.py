@@ -344,18 +344,19 @@ def crowd_outfits(plugins, order) -> list:
 # ---------------------------------------------------------------- the records
 
 class CrowdBuilder:
-    def __init__(self, out, plugins, order, masters, data_dir, plan: CrowdPlan, keep_hair=False,
+    def __init__(self, output, plugins, order, data_dir, plan: CrowdPlan, keep_hair=False,
                  crowd_hair=None):
-        self.out, self.plugins, self.order, self.masters = out, plugins, order, masters
+        self.output, self.plugins, self.order = output, plugins, order
+        self.out, self.masters = output.plugin, output.masters
         self.keep_hair = keep_hair
         self.crowd_hair = crowd_hair if keep_hair else None
         self.breed_lists = {}        # race -> body type -> breed -> the breed's head list
         self.fitted = {}             # (kind, heads, EditorID) -> a fitted hair record
         self.data_dir, self.plan = Path(data_dir), plan
-        self.vanilla = plugins.get_plugin(masters[0])
+        self.vanilla = plugins.get_plugin(self.masters[0])
         self.crowd_race = self.vanilla.get_record_by_editor_id(CROWD_RACE)
         if self.crowd_race is None:
-            raise CrowdError(f"{CROWD_RACE} isn't in {masters[0]}")
+            raise CrowdError(f"{CROWD_RACE} isn't in {self.masters[0]}")
         self.notes: List[str] = []
         self.beards = {}             # beard nif, lowered -> ARMA
         self.counts = {}
@@ -369,11 +370,9 @@ class CrowdBuilder:
     def _local_ref(self, rec) -> int:
         """A record of this plugin as a reference is written: esplib only finalizes the record's own
         formID at save, not raw reference bytes. Starfield numbers a small plugin's own records FE +
-        its count of small masters (fsftools.formids); the masters have settled by the time the
-        crowd is built."""
-        from fsftools import formids
-        return formids.encoder_for(self.masters, self.plugins).own(int(rec.form_id.value) & 0xFFFFFF,
-                                                                  self.out.own_kind())
+        its count of small masters (fsftools.formids); the OutputPlugin refuses a master that would
+        move them once this has written one."""
+        return self.output.own_ref(rec)
 
     def _new_copy(self, source, new_edid, name=None):
         """A new record from a source record. A vanilla FULL is a string-table ID, meaningless here."""
@@ -771,12 +770,12 @@ class CrowdBuilder:
             self._set(npc, 'DOFT', u32(self._local_ref(outfit)))
 
 
-def add_crowd(out, plugins, order, masters, data_dir, plan: CrowdPlan, test_npcs=False, keep_hair=False,
+def add_crowd(output, plugins, order, data_dir, plan: CrowdPlan, test_npcs=False, keep_hair=False,
               crowd_hair=None):
     """Add the crowd records to the output plugin. Returns (test NPCs, counts, notes). keep_hair:
     furry heads wear the outfit's own human hair list too, as fitted to each breed when `crowd_hair`
     (a crowd_hair.CrowdHairFit) is given."""
-    builder = CrowdBuilder(out, plugins, order, masters, data_dir, plan, keep_hair, crowd_hair)
+    builder = CrowdBuilder(output, plugins, order, data_dir, plan, keep_hair, crowd_hair)
     npcs = builder.build(test_npcs)
     return npcs, builder.counts, list(dict.fromkeys(builder.notes))
 

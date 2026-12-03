@@ -85,26 +85,29 @@ def defining_plugin(rec, plugins):
 class Remapper:
     """Translates references into the output's master list, adding masters as they're needed."""
 
-    def __init__(self, masters: List[str], plugins):
-        self.masters = masters       # the caller's list, which this extends
-        self.plugins = plugins
-        self.encoder = formids.encoder_for(masters, plugins)
+    def __init__(self, output):
+        self.output = output         # an OutputPlugin, whose masters this extends
+        self.plugins = output.plugins
 
-    def _index(self, home: str) -> int:
-        lowered = [m.lower() for m in self.masters]
-        if home.lower() in lowered:
-            return lowered.index(home.lower())
+    @property
+    def masters(self) -> List[str]:
+        return self.output.masters
+
+    def master(self, home: str) -> int:
+        """The position of `home` in the output's masters, added if it's loaded."""
+        at = self.output.index(home)
+        if at is not None:
+            return at
         found = _loaded(self.plugins, home)
         if found is None:
             raise ValueError(f"a reference needs {home}, which isn't loaded")
-        self.masters.append(_name(found))
-        return len(self.masters) - 1
+        return self.output.add_master(_name(found))
 
     def remap(self, value: int, source) -> int:
         if value == 0:
             return 0
         home, obj = formids.decode(value, source)
-        return self.encoder.at(self._index(home), obj)
+        return self.output.at(self.master(home), obj)
 
 
 def _could_be_reference(value: int, source) -> bool:

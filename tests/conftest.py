@@ -36,6 +36,10 @@ GAMEPLAY_MODS = ('FSF_Gameplay',)
 
 
 def pytest_configure(config):
+    # Every test reads plugins as the tools do, without esplib's string tables (load_order), whether
+    # or not another test module happened to say so first.
+    from fsftools.load_order import no_string_tables
+    no_string_tables()
     if not config.getoption('--fast'):
         from fsftools.plugin_loader import discover_data_dir
         try:

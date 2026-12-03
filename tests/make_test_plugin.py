@@ -23,7 +23,8 @@ from fsftools.config import load_races  # noqa: E402
 from fsftools.furrify_npc import NpcChange, TintEntry  # noqa: E402
 from fsftools.formid_remap import Remapper  # noqa: E402
 from fsftools.load_order import load_plugins, order_for_plugin  # noqa: E402
-from fsftools.plugin_writer import _build_override, _output_form_id, _patch_sf_light_flag  # noqa: E402
+from fsftools.output_plugin import OutputPlugin  # noqa: E402
+from fsftools.plugin_writer import _build_override  # noqa: E402
 from fsftools.race_data import RaceAppearance, avm_index, group_entries, race_avm, tint_plugin_path  # noqa: E402
 
 OUT = HERE / 'fixtures' / 'fsftest' / 'FSFTest.esm'
@@ -141,20 +142,14 @@ def copy_human(plugins, source_edid, edid, object_id, remapper):
 
 
 def write(changes, plugins, path):
-    out = Plugin()
-    out.file_path = Path(path)
-    out.header.version = 0.96
-    out.header.masters = list(MASTERS)
-    out.header.master_sizes = [0] * len(MASTERS)
-    out.header.is_esl = True
-    out.header.is_esm = True
-    out.header.author = 'FSFTools tests'
+    output = OutputPlugin.new(path, plugins, MASTERS, 'FSFTools tests')
+    out = output.plugin
     out.header.next_object_id = FIRST_ID + len(changes)
-    race_ids = {c.new_race_edid: _output_form_id(plugins.get_record_by_edid('RACE', c.new_race_edid), MASTERS)
+    race_ids = {c.new_race_edid: output.ref_to(plugins.get_record_by_edid('RACE', c.new_race_edid))
                 for _, c in changes}
-    remapper = Remapper(MASTERS, plugins)
+    remapper = Remapper(output)
     for object_id, change in changes:
-        npc = _build_override(change, race_ids, lambda p: {}, MASTERS, remapper)
+        npc = _build_override(change, race_ids, lambda p: {}, output, remapper)
         npc.form_id = FormID((len(MASTERS) << 24) | object_id)
         npc.get_subrecord('EDID').data = change.npc_editorid.encode() + b'\0'
         full = npc.get_subrecord('FULL')
@@ -167,9 +162,7 @@ def write(changes, plugins, path):
         out.add_record(copy_human(plugins, source_edid, edid, FIRST_ID + len(changes) + i, remapper))
     out.header.next_object_id = FIRST_ID + len(changes) + len(HUMANS)
     assert out.header.masters == MASTERS, out.header.masters
-    path.parent.mkdir(parents=True, exist_ok=True)
-    out.save(path)
-    _patch_sf_light_flag(path)
+    output.save()
 
 
 def main(argv=None):

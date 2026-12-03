@@ -434,8 +434,8 @@ def run(args):
     def extend(out):
         nonlocal test_npcs, crowd_counts, crowd_notes, piece_counts, piece_notes
         # First: it can add masters, and the crowd records refer to each other by this plugin's
-        # index, which is the length of the master list when they're built.
-        piece_counts, piece_notes = add_race_pieces(out, plugins, order, masters, data_dir, list(races))
+        # own numbering, which a small master added after them would move (OutputPlugin refuses).
+        piece_counts, piece_notes = add_race_pieces(out, plugins, order, data_dir, list(races))
         if any(c.written and c.new_race_edid in child_races for c in individual_changes):
             from fsftools.child_race import incapacitation_override
             perk, note = incapacitation_override(plugins, perk_strings)
@@ -445,7 +445,7 @@ def run(args):
                 piece_notes.append(note)
         if crowds:
             test_npcs, crowd_counts, crowd_notes = add_crowd(
-                out, plugins, order, masters, data_dir, crowds, test_npcs=args.crowd_test,
+                out, plugins, order, data_dir, crowds, test_npcs=args.crowd_test,
                 keep_hair=args.keep_hair, crowd_hair=crowd_hair)
 
     try:

@@ -107,7 +107,7 @@ def race_copies(plugins, order, races: list[str], notes: list | None = None) -> 
     return found
 
 
-def _with_copies(armo, source, copies, masters, remapper, given=None):
+def _with_copies(armo, source, copies, output, remapper, given=None):
     """The outfit's subrecords with each copy after its human piece, or None if nothing changes.
 
     An outfit's pieces are INDX/MODL pairs. Each copy gets its human piece's INDX. A copy already
@@ -135,7 +135,7 @@ def _with_copies(armo, source, copies, masters, remapper, given=None):
         for copy in hit[1]:
             if _rec_key(copy) in following:
                 continue
-            ref = copy_ref(copy, masters, remapper)
+            ref = copy_ref(copy, output, remapper)
             out += [_new_sub('INDX', bytes(indx.data)), _new_sub('MODL', struct.pack('<I', ref))]
             changed = True
             if given is not None:
@@ -143,12 +143,11 @@ def _with_copies(armo, source, copies, masters, remapper, given=None):
     return out if changed else None
 
 
-def copy_ref(copy, masters, remapper) -> int:
-    """The copy as the output refers to it."""
+def copy_ref(copy, output, remapper) -> int:
+    """The copy as the output (an OutputPlugin) refers to it: through the remapper, which adds its
+    plugin as a master, or else from the masters as they are."""
     if remapper is None:
-        from fsftools import formids
-        home, obj = formids.decode(int(copy.form_id.value), copy.plugin)
-        return formids.encoder_for(masters, copy.plugin.plugin_set).ref(home, obj)
+        return output.ref_to(copy)
     return remapper.remap(int(copy.form_id.value), copy.plugin)
 
 
@@ -176,10 +175,10 @@ def _is_skin(arma) -> bool:
     return bool(int(arma.flags) & (IS_SKIN | IS_SKIN_HANDS))
 
 
-def add_race_pieces(out, plugins, order, masters: list[str], data_dir, races: list[str]):
+def add_race_pieces(output, plugins, order, data_dir, races: list[str]):
     """Override every winning outfit holding a human piece that has a copy.
 
-    masters is the output's list and grows if a winner needs another file. Returns (counts, notes):
+    output: the OutputPlugin, which gains a master if a winner needs another file. Returns (counts, notes):
     counts 'outfits' overridden, of which 'skin' got a skin piece and 'other' another piece (an
     outfit can be both). Only skin pieces with no copy are noted: most other pieces never get one."""
     from fsftools.string_table import load_all_string_tables
@@ -195,7 +194,7 @@ def add_race_pieces(out, plugins, order, masters: list[str], data_dir, races: li
     copies = race_copies(plugins, order, races, notes)
     skin_armos = race_skins(plugins, order)
     copy_keys = {_rec_key(c) for _h, cs in copies.values() for c in cs}
-    remapper = Remapper(masters, plugins)
+    remapper = Remapper(output)
     used_without_copy = {}
     for armo in winning_records(plugins, 'ARMO', order):
         if _rec_key(armo) in skin_armos:
@@ -206,7 +205,7 @@ def add_race_pieces(out, plugins, order, masters: list[str], data_dir, races: li
         original = list(rec.subrecords)
         given = []
         try:
-            new_subs = _with_copies(rec, source, copies, masters, remapper, given)
+            new_subs = _with_copies(rec, source, copies, output, remapper, given)
         except ValueError as e:
             notes.append(str(e))
             continue
@@ -215,21 +214,20 @@ def add_race_pieces(out, plugins, order, masters: list[str], data_dir, races: li
                 used_without_copy.setdefault(_key(records.read_u32(s), source), armo.editor_id)
         if new_subs is None:
             continue
-        before = len(masters)
         try:
-            # The inserted pieces are already in our numbering; remap only what came from the source.
-            ours = {id(s) for s in original}
-            inserted = [(s, bytes(s.data)) for s in new_subs if id(s) not in ours]
-            rec.subrecords[:] = new_subs
-            remap_record(rec, remapper, 'ARMO')
-            for s, data in inserted:
-                s.data = data
+            with output.tentative():
+                # The inserted pieces are already in our numbering; remap only what came from the source.
+                ours = {id(s) for s in original}
+                inserted = [(s, bytes(s.data)) for s in new_subs if id(s) not in ours]
+                rec.subrecords[:] = new_subs
+                remap_record(rec, remapper, 'ARMO')
+                for s, data in inserted:
+                    s.data = data
         except ValueError as e:
-            del masters[before:]
             notes.append(f"{armo.editor_id} ({Path(source.file_path).name}): {e}")
             continue
         _delocalize(rec, source, strings_for)
-        out.add_record(rec)
+        output.add_record(rec)
         counts['outfits'] += 1
         kinds = {_is_skin(h) for h in given}
         counts['skin'] += True in kinds
@@ -253,8 +251,4 @@ def add_race_pieces(out, plugins, order, masters: list[str], data_dir, races: li
             notes.append(f"{a.editor_id} (in {outfit}) is a skin piece with no copy for "
                          f"{', '.join(races)}: shows human skin")
 
-    out.header.masters = list(masters)
-    out.header.master_sizes = [0] * len(masters)
-    from fsftools import formids
-    formids.settle(out, plugins)               # its FormIDs read by its masters' kinds
     return counts, notes

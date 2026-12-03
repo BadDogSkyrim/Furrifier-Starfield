@@ -264,21 +264,27 @@ def _old_hair_plugin():
     return out, hdpt, flst
 
 
+def hair_output(plugin):
+    """The plugin as the hair stage opens one it wrote before: its own records written afresh."""
+    from fsftools.hair_stage import OWN_REFS
+    from fsftools.output_plugin import OutputPlugin
+    out = OutputPlugin(plugin, None, own_refs=OWN_REFS)
+    out._rewrite_own(lambda: None)
+    return out
+
+
 def test_an_old_hair_plugin_is_rewritten_the_bethesda_way():
-    from fsftools.hair_stage import _grow_masters
     out, hdpt, flst = _old_hair_plugin()
-    _grow_masters(out, list(out.header.masters), None)
+    hair_output(out)
     assert (int(hdpt.form_id.value), int(flst.form_id.value)) == (0xFE000801, 0xFE000802)
     assert struct.unpack('<I', hdpt.get_subrecord('RNAM').data)[0] == 0xFE000802
     assert struct.unpack('<I', hdpt.get_subrecord('HNAM').data)[0] == 0x00012345
 
 
-def test_a_new_small_master_moves_the_hair_plugins_own_records(monkeypatch):
-    from fsftools import formids
-    from fsftools.hair_stage import _grow_masters
-    out, hdpt, _ = _old_hair_plugin()
-    _grow_masters(out, list(out.header.masters), None)
-    monkeypatch.setattr(formids, 'settle', lambda p, plugins: p.set_master_kind('Tiny.esm', 'small'))
-    _grow_masters(out, out.header.masters + ['Tiny.esm'], None)
+def test_a_new_small_master_moves_the_hair_plugins_own_records():
+    plugin, hdpt, _ = _old_hair_plugin()
+    out = hair_output(plugin)
+    plugin.set_master_kind('Tiny.esm', 'small')
+    out.add_master('Tiny.esm')
     assert int(hdpt.form_id.value) == 0xFE001801, f'{int(hdpt.form_id.value):08X}'
     assert struct.unpack('<I', hdpt.get_subrecord('RNAM').data)[0] == 0xFE001802

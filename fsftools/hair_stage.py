@@ -42,8 +42,6 @@ from fsftools.records import FLAG_EXTRA_PART, FLAG_PLAYABLE, PART_FACE, PART_HAI
 
 HIDE_EAR = 'HideEar'
 SEXES = ('MALE', 'FEMALE')
-FIRST_ID = 0x800
-LAST_ID = 0xFFF                 # a light plugin's own object IDs
 SOURCE_RACE = 'HumanRace'
 CHILD_SOURCE_RACE = 'ChildRace'
 HAIR_PLUGIN = 'FSFHair.esm'
@@ -424,27 +422,9 @@ def race_list_edid(prefix: str, races, all_races, child: bool = False) -> str:
     return f'{base}_' + '_'.join(names)
 
 
-def _open_plugin(path: Path, masters: List[str], author: str, plugins):
-    """The hair plugin, loaded if it exists, its masters grown to hold `masters`. Its masters'
-    kinds come from the load order: they're in Data, not beside the plugin."""
-    from esplib import Plugin
-    from fsftools import formids
-    if not path.exists():
-        out = Plugin()
-        out.file_path = path
-        out.header.version = 0.96
-        out.header.masters = list(masters)
-        out.header.master_sizes = [0] * len(masters)
-        out.header.is_esl = True
-        out.header.is_esm = True
-        out.header.author = author
-        formids.settle(out, plugins)
-        return out
-    out = Plugin.load(str(path))
-    formids.settle(out, plugins)
-    have = list(out.header.masters)
-    lowered = [m.lower() for m in have]
-    return _grow_masters(out, have + [m for m in masters if m.lower() not in lowered], plugins)
+# The subrecords that can name one of the hair plugin's own records: an HDPT's race list (RNAM),
+# morph (MNAM) and extra part (HNAM), a list's entries (LNAM).
+OWN_REFS = ('RNAM', 'MNAM', 'LNAM', 'HNAM')
 
 
 def write_records(path: Path, masters: List[str], groups, plugins, strings_for, author: str,
@@ -456,20 +436,24 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
     from esplib import Record, SubRecord
     from esplib.utils import FormID
     from fsftools.formid_remap import Remapper
-    from fsftools.plugin_writer import _output_form_id, _patch_sf_light_flag
+    from fsftools.output_plugin import OutputPlugin
 
-    out = _open_plugin(path, masters, author, plugins)
-    masters = list(out.header.masters)
-    remapper = Remapper(masters, plugins)
+    out = OutputPlugin.open(path, plugins, author, own_refs=OWN_REFS)
+    for name in masters:
+        out.add_master(name)
+    remapper = Remapper(out)
     existing = {(r.signature, r.editor_id): r for r in out}
-    next_id = _light_ids(out)
+    next_id, moved = out.light_next_id()
+    if moved:
+        print(f'  Hair plugin: {moved} records renumbered into the light range. The NPCs '
+              f'furrified in this run use the new numbers; after --hair-only, rerun the furrifier')
     pending = []
 
     def put(sig: str, edid: str, subs) -> int:
         nonlocal next_id
         rec = existing.get((sig, edid))
         if rec is None:
-            rec = Record(sig, FormID(next_id))     # its master index is set once the masters settle
+            rec = Record(sig, FormID(next_id))     # its own FormID is written once the masters settle
             next_id += 1
             pending.append(rec)
             existing[(sig, edid)] = rec
@@ -529,7 +513,7 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
         for f in fitted:
             name = race_list_edid(prefix, f.races, all_races, f.child)
             if name not in lists:
-                lists[name] = put('FLST', name, [SubRecord('LNAM', struct.pack('<I', _output_form_id(r, masters)))
+                lists[name] = put('FLST', name, [SubRecord('LNAM', struct.pack('<I', out.ref_to(r)))
                                                  for r in sorted(f.races, key=lambda r: r.editor_id)])
                 used.add(('FLST', name))
             write_hdpt(f, lists[name])
@@ -543,7 +527,7 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
             if rec is not None:
                 out.remove_record(rec)
             continue
-        remapper._index(winner)                            # so our override loads after it
+        remapper.master(winner)                            # so our override loads after it
         subs = [SubRecord('EDID', records.zstr(f'HeadPartsChargenOptions{sex.capitalize()}'))]
         for raw, plugin in entries:
             subs.append(SubRecord('LNAM', struct.pack('<I', remapper.remap(raw, plugin))))
@@ -555,12 +539,12 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
             rec = Record('FLST', FormID(fid))
             overrides.append(rec)
         rec.subrecords[:] = subs
-    # The remapper adds masters for hairs from other plugins; our records follow.
-    _grow_masters(out, masters, plugins)
+    # The remapper added masters for hairs from other plugins (OutputPlugin moved our records if
+    # one was small); the new records are numbered by the masters as they now stand.
     for rec in overrides:
         out.add_record(rec)
     for rec in pending:
-        rec.form_id = FormID(out.encode_form_id(None, int(rec.form_id.value)))
+        rec.form_id = FormID(out.own(int(rec.form_id.value)))
         out.add_record(rec)
     for sub, target in refs:
         sub.data = struct.pack('<I', int(target.form_id.value))
@@ -574,112 +558,15 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
                     (rec.signature == 'FLST' and (e.startswith(f'{prefix}_HairRaces')
                                                   or e.startswith(f'{prefix}_ChildHairRaces'))):
                 out.remove_record(rec)
-    out.header.next_object_id = next_id
-    from fsftools import formids
-    wide = [r.editor_id for r in formids.own_records(out)
-            if not FIRST_ID <= formids.object_id(int(r.form_id.value), out) <= LAST_ID]
-    if wide or next_id > LAST_ID + 1:
-        raise ValueError(f'{path.name} is a light plugin, its own FormIDs {FIRST_ID:03X}-{LAST_ID:03X}: '
-                         f'out of room, or out of range ({wide[:5]})')
-    from fsftools import safe_write
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with safe_write.replacing(path) as scratch:
-        out.save(str(scratch))
-        _patch_sf_light_flag(scratch)
-    return list(out.header.masters)
+    out.plugin.header.next_object_id = next_id
+    out.save()                     # refuses own FormIDs outside a light plugin's range
+    return list(out.masters)
 
 
 def _home(value: int, plugin) -> str:
     """The file a FormID in `plugin` belongs to."""
     from fsftools import formids
     return formids.home(value, plugin)
-
-
-def _light_ids(out) -> int:
-    """The next object ID for the plugin's own new records, FIRST_ID-LAST_ID (it's a light
-    plugin). Only its own records count: overrides keep their masters' IDs (vanilla's chargen
-    lists are 3D9AF/3D9B0), and counting them numbered new records 3D9B1 and up, which the game
-    and the CK read as other records. Own records left out of range by that are renumbered into
-    it, and the plugin's references to them follow."""
-    from esplib.utils import FormID
-    from fsftools import formids
-    mine = formids.own_records(out)
-    ok = {formids.object_id(int(r.form_id.value), out) for r in mine}
-    ok = {v for v in ok if FIRST_ID <= v <= LAST_ID}
-    stored = out.header.next_object_id or 0
-    next_id = max([FIRST_ID] + [v + 1 for v in ok] + ([stored] if stored <= LAST_ID + 1 else []))
-    moved = {}
-    for r in sorted(mine, key=lambda r: int(r.form_id.value)):
-        value = int(r.form_id.value)
-        if formids.object_id(value, out) in ok:
-            continue
-        moved[value] = out.encode_form_id(None, next_id)
-        r.form_id = FormID(moved[value])
-        next_id += 1
-    if moved:
-        for r in out:
-            for sr in r.subrecords:
-                if sr.signature in ('RNAM', 'MNAM', 'LNAM', 'HNAM') and len(sr.data) == 4:
-                    ref = struct.unpack('<I', sr.data)[0]
-                    if ref in moved:
-                        sr.data = struct.pack('<I', moved[ref])
-        print(f'  Hair plugin: {len(moved)} records renumbered into the light range. The NPCs '
-              f'furrified in this run use the new numbers; after --hair-only, rerun the furrifier')
-    return next_id
-
-
-def _grow_masters(out, masters: List[str], plugins):
-    """The plugin with its master list grown to `masters` (new names appended), its own records'
-    FormIDs, and references to them, written afresh. A small plugin's own records are FE + its
-    count of small masters (fsftools.formids), so a new small master moves them; and a hair plugin
-    written before 2026-11-30 numbered them after its full masters, which xEdit calls a HITME.
-    Their object IDs, which name them in the game (it's a light plugin), stay. Appending doesn't
-    change how the earlier masters are written."""
-    from esplib.exceptions import PluginError
-    from esplib.utils import FormID
-    from fsftools import formids
-    have = list(out.header.masters)
-    if [m.lower() for m in masters[:len(have)]] != [m.lower() for m in have]:
-        raise ValueError(f'masters {masters} would reorder {have}')
-
-    def own_object(value: int):
-        """The object ID if `value` names one of out's own records, read by the masters as they
-        are now; else None."""
-        if value == 0:
-            return None
-        try:
-            master, obj = out.decode_form_id(value)
-        except PluginError:
-            return None
-        return obj if master is None else None
-
-    records = [(rec, own_object(int(rec.form_id.value))) for rec in out]
-    refs = [(sr, own_object(struct.unpack('<I', sr.data)[0])) for rec, _ in records for sr in rec.subrecords
-            if sr.signature in ('RNAM', 'MNAM', 'LNAM', 'HNAM') and len(sr.data) == 4]
-    if len(masters) != len(have):
-        out.header.masters = list(masters)
-        out.header.master_sizes = [0] * len(masters)
-        formids.settle(out, plugins)
-    def rewritten(obj):
-        """The own FormID for `obj`, or None when it doesn't fit a light plugin: a plugin from before
-        11-26 numbered them past FFF, and _light_ids renumbers those, references and all, by their
-        values as they stand."""
-        if obj is None:
-            return None
-        try:
-            return out.encode_form_id(None, obj)
-        except PluginError:
-            return None
-
-    for rec, obj in records:
-        new = rewritten(obj)
-        if new is not None and new != int(rec.form_id.value):
-            rec.form_id = FormID(new)
-    for sr, obj in refs:
-        new = rewritten(obj)
-        if new is not None:
-            sr.data = struct.pack('<I', new)
-    return out
 
 
 # ----- the stage ---------------------------------------------------------------------------------
