@@ -396,7 +396,8 @@ def plan_hair(plugins, hdpt, target: HeadShape, prefix: str, folder: str, sex: s
               child: bool = False) -> Fitted:
     """What a fitted hair is called and where its files go; no fitting yet. A child's hair goes
     under Hair\\Child\\<prefix> and gets performance morphs only (a child race has no chargen).
-    Child heads can share a folder, and one child head serves both sexes: the paths say which."""
+    Child heads can share a mesh folder and a morph folder, and one child head serves both sexes:
+    the paths say which head and sex."""
     model = records.text(hdpt.get_subrecord('MODL'))
     name = Path(model.replace('\\', '/')).name
     hair = Path('Actors') / folder / 'Hair' / (Path('Child') / prefix if child else '') / sex.capitalize() / name
@@ -404,7 +405,7 @@ def plan_hair(plugins, hdpt, target: HeadShape, prefix: str, folder: str, sex: s
     out = Fitted(hdpt, edid, str(hair).replace('/', '\\'), list(races), sex, child=child)
     for kind in (('performance',) if child else MORPH_SUBS):
         out.morphs[kind] = str(Path(target.morph_dirs[kind].replace('\\', '/')).parent
-                               / ((f'Child_{sex.capitalize()}_' if child else '') + Path(name).stem)).replace('/', '\\')
+                               / ((f'Child_{prefix}_{sex.capitalize()}_' if child else '') + Path(name).stem)).replace('/', '\\')
     mrph = _mrph(plugins, hdpt)
     if mrph is not None and mrph.get_subrecord('MOBC') is not None:
         out.mobc = bytes(mrph.get_subrecord('MOBC').data)

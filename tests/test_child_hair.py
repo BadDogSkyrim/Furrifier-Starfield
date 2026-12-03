@@ -49,6 +49,32 @@ def test_a_child_wears_its_child_races_parts():
     assert race_parts(no_child, 'MALE', child=True) == ['adult head']
 
 
+def test_child_heads_sharing_folders_get_files_of_their_own():
+    """Bad Dog's child heads (12-03) share both the mesh folder and the morph folder's parent:
+    meshes\\morphs\\FSFCanine\\Male\\Performance\\<head>. Each head and sex gets its own files."""
+    from types import SimpleNamespace
+
+    from esplib import SubRecord
+
+    from fsftools.hair_stage import _claim, plan_hair
+
+    class Part:
+        editor_id = 'Human_Child_Hair_Afro_Curls'
+
+        def get_subrecord(self, sig):
+            return SubRecord('MODL', b'Actors\\Human\\Hair\\Child\\AfroCurls.nif\0') if sig == 'MODL' else None
+
+        def get_subrecords(self, sig):
+            return []
+    claimed = {}
+    for prefix in ('FSFFox_Child', 'FSFHyena_Child'):
+        target = SimpleNamespace(morph_dirs={'performance': f'meshes\\morphs\\FSFCanine\\Male\\Performance\\{prefix}_Head'})
+        for sex in ('MALE', 'FEMALE'):
+            f = plan_hair(None, Part(), target, prefix, 'fsfcanine', sex, [], child=True)
+            _claim(claimed, [f])                      # raises if two fits would write one file
+    assert len(claimed) == 8
+
+
 def test_child_hair_names():
     assert child_edid('Human_Child_Hair_Bob', 'FSFCanine', 'FEMALE') == 'FSFCanine_Female_Child_Hair_Bob'
     fox, hyena = R('FSFFoxChildRace'), R('FSFHyenaChildRace')
