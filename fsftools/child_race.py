@@ -21,7 +21,9 @@ only facial-hair head parts use is left alone (children have no beards). A piece
 gets the child race of each adult whose skin holds it: adults reach some pieces through HumanRace,
 their Armor Race, without being named.
 
-Run again, it updates the child races and skin in place, under the same FormIDs.
+Run again, it updates the child races and skin in place, under the same FormIDs. A child race
+keeps the head parts it has (its HEAD entries, each sex's): a child's head is made in the CK and
+put on the child race there. A new child race starts with the adult's.
 """
 import struct
 from dataclasses import dataclass
@@ -181,6 +183,48 @@ def _drop_chargen(rec):
     rec.subrecords[:] = [s for s in rec.subrecords if s.signature not in CHARGEN]
 
 
+def _head_runs(rec) -> Dict[str, tuple]:
+    """The head-part run of each sex: the INDX/HEAD subrecords after its MNAM or FNAM marker,
+    as {sex: (start, end)} slice bounds. Only runs that hold a HEAD count."""
+    subs, out, sex, i = rec.subrecords, {}, None, 0
+    while i < len(subs):
+        sig = subs[i].signature
+        if sig in ('MNAM', 'FNAM'):
+            sex = 'MALE' if sig == 'MNAM' else 'FEMALE'
+        elif sig in ('INDX', 'HEAD'):
+            j = i
+            while j < len(subs) and subs[j].signature in ('INDX', 'HEAD'):
+                j += 1
+            if sex and any(s.signature == 'HEAD' for s in subs[i:j]):
+                out[sex] = (i, j)
+            i = j
+            continue
+        i += 1
+    return out
+
+
+def _own_heads(rec) -> Dict[str, list]:
+    """A child race's head parts by sex, as copies of its INDX/HEAD subrecords."""
+    return {sex: [SubRecord(s.signature, bytes(s.data)) for s in rec.subrecords[a:b]]
+            for sex, (a, b) in _head_runs(rec).items()}
+
+
+def _keep_heads(rec, heads: Dict[str, list]) -> bool:
+    """Put a child race's own head parts back after it was recopied from its adult (its head is
+    made in the CK). True if that changed anything."""
+    runs = _head_runs(rec)
+    changed = False
+    for sex in sorted(heads, key=lambda s: runs.get(s, (0,))[0], reverse=True):   # back to front
+        if sex not in runs:
+            raise ChildRaceError(f"{rec.editor_id}: its adult race has no {sex.lower()} head parts")
+        a, b = runs[sex]
+        if [(s.signature, bytes(s.data)) for s in rec.subrecords[a:b]] != \
+                [(s.signature, bytes(s.data)) for s in heads[sex]]:
+            rec.subrecords[a:b] = heads[sex]
+            changed = True
+    return changed
+
+
 def _make_child(rec, spec: ChildSpec, van: _Vanilla, skin_fid: int, notes):
     _set_string(rec.get_subrecord('EDID'), spec.child)
     _behaviour(rec, van.human, van.child, notes)
@@ -259,8 +303,12 @@ class _Builder:
                      for name, members in skins.items()}
         children = {}
         for s in specs:
+            earlier = self.by_edid.get(s.child)
+            heads = _own_heads(earlier) if earlier is not None and earlier.signature == 'RACE' else {}
             rec = self.record_for(s.child, 'RACE', adults[s.adult])
             _make_child(rec, s, self.van, self.fid(skin_recs[s.skin]), self.notes)
+            if _keep_heads(rec, heads):
+                self.notes.append(f"{s.child}: kept its own head parts")
             children[s.adult] = rec
         added = self.add_to_lists(specs, adults, children, skins, skin_recs)
         self.main.header.next_object_id = self.next_id

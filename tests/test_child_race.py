@@ -214,6 +214,46 @@ def test_running_again_changes_nothing(built, vanilla):
     assert (OUT / 'FSF_again.esm').read_bytes() == (OUT / 'FSF.esm').read_bytes()
 
 
+def test_a_rebuild_keeps_the_childs_own_head_parts(built, vanilla):
+    """The child head is put on the child race in the CK; running again mustn't put the adult's back."""
+    from fsftools.child_race import _head_runs
+    _, fsf, _ = built
+    again = Plugin.load(OUT / 'FSF.esm')
+    fox = _rec(again, 'FSFFoxChildRace')
+    runs = _head_runs(fox)
+    assert set(runs) == {'MALE', 'FEMALE'}
+    a, b = runs['MALE']
+    heads = [s for s in fox.subrecords[a:b] if s.signature == 'HEAD']
+    own = _fid(next(r for r in again if r.signature == 'HDPT'))       # stands in for a CK child head
+    heads[0].data = struct.pack('<I', own)
+    fox.subrecords[b:b] = [SubRecord('INDX', struct.pack('<I', 9)), SubRecord('HEAD', struct.pack('<I', own))]
+    want = {sex: [(s.signature, bytes(s.data)) for s in fox.subrecords[x:y]]
+            for sex, (x, y) in _head_runs(fox).items()}
+
+    report = add_child_races(again, vanilla, _specs())
+    fox = _rec(again, 'FSFFoxChildRace')
+    assert {sex: [(s.signature, bytes(s.data)) for s in fox.subrecords[x:y]]
+            for sex, (x, y) in _head_runs(fox).items()} == want
+    assert 'FSFFoxChildRace: kept its own head parts' in report['notes']
+    assert not any('FSFHyenaChildRace' in n for n in report['notes'] if 'head parts' in n)
+    # Everything else is still the adult's (looks) and ChildRace's (behaviour).
+    adult = _rec(again, 'FSFFoxRace')
+    assert _subs(fox, 'BNAM') == _subs(adult, 'BNAM') and not {s.signature for s in fox.subrecords} & CHARGEN
+
+
+def test_head_runs_are_each_sexs_head_parts(built):
+    from fsftools.child_race import _head_runs
+    _, fsf, _ = built
+    for adult in ADULTS:
+        a = _rec(fsf, adult)
+        runs = _head_runs(a)
+        assert set(runs) == {'MALE', 'FEMALE'}
+        in_runs = [s for x, y in runs.values() for s in a.subrecords[x:y] if s.signature == 'HEAD']
+        assert len(in_runs) == len(a.get_subrecords('HEAD'))
+        for sex, (x, y) in runs.items():
+            assert a.subrecords[x - 1].signature == ('MNAM' if sex == 'MALE' else 'FNAM')
+
+
 def test_new_records_are_own_and_new(built):
     before, fsf, report = built
     old = {_fid(r) for r in before}
