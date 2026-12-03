@@ -58,6 +58,18 @@ def test_kept_hair_is_the_fitted_one_when_there_is_one():
         ['Human_Female_Hair_Bob', 'Human_Female_Hair_Bun', 'ModHair_Spiky'], "no prefix: as before"
 
 
+def test_a_childs_hair_is_found_by_its_copy_not_its_name():
+    """The hair stage fits a child hair once per sex, whatever it's called (ChildRace's list says
+    which are children's). A modded child hair not named Human_Child_ was kept human."""
+    parts = {1: hdpt('Mod_Kid_Braids', 3), 2: hdpt('FSFCanine_Female_Mod_Kid_Braids', 3),
+             3: hdpt('Human_Child_Hair_Bob', 3), 4: hdpt('FSFCanine_Male_Child_Hair_Bob', 3)}
+    npc = Rec('SomeKid', [Sub('PNAM', struct.pack('<I', i)) for i in (1, 3)])
+    assert [p.editor_id for p in npc_hair_parts(npc, Plugins(parts), 'FSFCanine', 'FEMALE')] == \
+        ['FSFCanine_Female_Mod_Kid_Braids', 'Human_Child_Hair_Bob'], 'no female copy of Bob'
+    assert [p.editor_id for p in npc_hair_parts(npc, Plugins(parts), 'FSFCanine', 'MALE')] == \
+        ['Mod_Kid_Braids', 'FSFCanine_Male_Child_Hair_Bob']
+
+
 def test_only_the_hair_part_is_kept():
     parts = {1: hdpt('HumanFemaleHead', 1), 2: hdpt('Hair_Bob', 3), 3: hdpt('Brows_Thin', 6),
              4: hdpt('Beard_Full', 4), 5: hdpt('Hair_Bun', 3)}

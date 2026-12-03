@@ -18,7 +18,6 @@ A race's [hair] crowd_include / crowd_exclude pick the armors by EditorID (globs
 all). The files go under the output folder, Meshes\\Actors\\<head folder>\\Hair\\<head>\\<nif>, with
 their meshes in Geometries. A rerun refits only the nifs whose digest changed.
 """
-import json
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -149,11 +148,8 @@ def fit(plugins, order, data_dir: Path, plan, races, out_dir: Path, assets: Opti
     result = CrowdHairFit(hairs=hairs)
     if not plan.races:
         return result
-    manifest_path = out_dir / MANIFEST
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        manifest = {}
+    from fsftools.fit_cache import FitCache
+    cache = FitCache(out_dir, MANIFEST)
 
     def own_head(race_edid, sex):
         race = plugins.get_record_by_edid('RACE', race_edid)
@@ -223,17 +219,23 @@ def fit(plugins, order, data_dir: Path, plan, races, out_dir: Path, assets: Opti
                 digest = _digest(head_digest, nif, *dict.fromkeys(files.mesh(n) for n in
                                                                   hair_fit.nif_mesh_names(lods[0].nif)))
                 fresh[rel] = digest
-                dest = out_dir / 'Meshes' / rel.replace('\\', '/')
-                if manifest.get(rel) == digest and dest.exists() or dry_run:
-                    kept += not dry_run
+                nif_rel = Path('Meshes') / rel.replace('\\', '/')
+                if dry_run:
+                    pass
+                elif cache.is_current(rel, digest, [nif_rel]):
+                    kept += 1
                 else:
                     data, meshes, fits = hair_fit.fit_lods(lods, src_head, target)
+                    written = [nif_rel]
                     for name, mesh in meshes.items():
-                        p = out_dir / 'Geometries' / (name.replace('\\', '/') + '.mesh')
+                        written.append(Path('Geometries') / (name.replace('\\', '/') + '.mesh'))
+                        p = out_dir / written[-1]
                         p.parent.mkdir(parents=True, exist_ok=True)
                         p.write_bytes(mesh)
+                    dest = out_dir / nif_rel
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(data)
+                    cache.wrote(rel, digest, written)
                     refit += 1
                     if verbose:
                         moved = max(float(np.linalg.norm(f.offsets, axis=1).max()) for f in fits)
@@ -241,9 +243,9 @@ def fit(plugins, order, data_dir: Path, plan, races, out_dir: Path, assets: Opti
                             f'{sum(f.missed for f in fits)} rays missed')
                 bar.update(1, Path(model).name)
     if dry_run:
-        log(f'  Crowd hair: would fit {sum(1 for r, d in fresh.items() if manifest.get(r) != d)} of {len(fresh)}')
+        log(f'  Crowd hair: would fit {sum(1 for r, d in fresh.items() if cache.digest(r) != d)} of {len(fresh)}')
         return result
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(json.dumps(dict(sorted(fresh.items())), indent=1), encoding='utf-8')
-    log(f'  Crowd hair: {len(fresh)} nifs for {len(jobs)} heads ({refit} refitted, {kept} up to date)')
+    removed = cache.save()
+    log(f'  Crowd hair: {len(fresh)} nifs for {len(jobs)} heads ({refit} refitted, {kept} up to date)'
+        + (f'; {removed} files no fit uses any more deleted' if removed else ''))
     return result

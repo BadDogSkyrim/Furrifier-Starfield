@@ -172,20 +172,28 @@ def _without_adult_parts(design):
 
 def _designed_hair(name, plugins, appearance, sex, child, problems):
     """A designed hair by EditorID: a vanilla hair goes to its copy fitted to the race's head."""
-    from fsftools.hair_stage import child_edid, fitted_edid
+    from fsftools.hair_stage import fitted_edid
     part = plugins.get_record_by_edid('HDPT', name) if plugins is not None else None
     if records.part_type(part) != PART_HAIR:
         problems.append(f"hair {name} isn't a hair head part in the load order")
         return None
     prefix = race_head_prefix(appearance, sex)
     if prefix and not name.lower().startswith(prefix.lower() + '_'):
-        fitted = child_edid(name, prefix, sex) if child and name.lower().startswith('human_child_') \
-            else fitted_edid(name, prefix)
-        part = plugins.get_record_by_edid('HDPT', fitted)
+        part = fitted_hair(plugins, name, prefix, sex if child else None)
         if part is None:
-            problems.append(f"hair {name} has no copy fitted to the {prefix} head ({fitted}): add it to "
-                            f"the race TOML's [hair] include and run with --hair")
+            problems.append(f"hair {name} has no copy fitted to the {prefix} head ({fitted_edid(name, prefix)}): "
+                            f"add it to the race TOML's [hair] include and run with --hair")
     return part
+
+
+def fitted_hair(plugins, source_edid: str, prefix: str, sex: Optional[str] = None):
+    """The hair stage's copy of a hair fitted to the `prefix` head, or None. Given `sex`, a copy
+    fitted for that sex (a child hair: hair_stage.child_edid) comes first, else the hair's one
+    copy. Which kind a hair is the hair stage decided (by ChildRace's list): it's looked up, not
+    guessed from the name."""
+    from fsftools.hair_stage import child_edid, fitted_edid
+    names = ([child_edid(source_edid, prefix, sex)] if sex else []) + [fitted_edid(source_edid, prefix)]
+    return next((p for p in (plugins.get_record_by_edid('HDPT', n) for n in names) if p is not None), None)
 
 
 def _plan_colours(change, appearance, design, problems):
@@ -234,16 +242,12 @@ def npc_hair_parts(npc_rec, plugins, fitted_prefix: Optional[str] = None,
     the hair is kept. With `fitted_prefix` (the race head's, e.g. FSFCanine), a hair is swapped for
     its copy fitted to that head (hair_stage), when the load order has one; a hair without one keeps
     its human shape. A child's hair is fitted once per sex: `sex` picks the copy."""
-    from fsftools.hair_stage import child_edid, fitted_edid
     out = []
     for s in npc_rec.get_subrecords('PNAM'):
         part = plugins.resolve_form_id(s.get_form_id(0), npc_rec.plugin)
         if records.part_type(part) == PART_HAIR:
             if fitted_prefix:
-                child = (part.editor_id or '').lower().startswith('human_child_') and sex
-                name = child_edid(part.editor_id, fitted_prefix, sex) if child else \
-                    fitted_edid(part.editor_id, fitted_prefix)
-                part = plugins.get_record_by_edid('HDPT', name) or part
+                part = fitted_hair(plugins, part.editor_id or '', fitted_prefix, sex) or part
             out.append(part)
     return out
 

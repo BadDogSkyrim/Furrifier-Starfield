@@ -27,7 +27,6 @@ only one active (race_data), so none is a master: the hair plugin must load afte
 """
 import fnmatch
 import hashlib
-import json
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -428,9 +427,10 @@ OWN_REFS = ('RNAM', 'MNAM', 'LNAM', 'HNAM')
 
 
 def write_records(path: Path, masters: List[str], groups, plugins, strings_for, author: str,
-                  prune: List[str] = (), chargen: Optional[Dict] = None):
+                  chargen: Optional[Dict] = None):
     """Create or update the hair plugin. `groups`: (prefix, every race on that head, [Fitted]).
-    `prune`: prefixes whose hairs not in `groups` are removed. `chargen`: sex -> (the plugin the
+    Its own hairs, morphs and race lists not in `groups` are removed, whichever race they were for:
+    the hair plugin is the hair stage's alone. `chargen`: sex -> (the plugin the
     winning chargen list is in, [(FormID, the plugin it's in)]) (chargen_lists), which our override
     lists before that sex's hairs. Returns the plugin's masters."""
     from esplib import Record, SubRecord
@@ -548,16 +548,10 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
         out.add_record(rec)
     for sub, target in refs:
         sub.data = struct.pack('<I', int(target.form_id.value))
-    for prefix in prune:
-        for rec in list(out):
-            if (rec.signature, rec.editor_id) in used:
-                continue
-            e = rec.editor_id or ''
-            if (rec.signature == 'HDPT' and e.startswith(prefix + '_')) or \
-                    (rec.signature == 'MRPH' and e.startswith(f'MORPH_{prefix}_')) or \
-                    (rec.signature == 'FLST' and (e.startswith(f'{prefix}_HairRaces')
-                                                  or e.startswith(f'{prefix}_ChildHairRaces'))):
-                out.remove_record(rec)
+    from fsftools import formids
+    for rec in formids.own_records(out.plugin):
+        if rec.signature in ('HDPT', 'MRPH', 'FLST') and (rec.signature, rec.editor_id) not in used:
+            out.remove_record(rec)
     out.plugin.header.next_object_id = next_id
     out.save()                     # refuses own FormIDs outside a light plugin's range
     return list(out.masters)
@@ -625,8 +619,9 @@ def player_plugins(races, data_dir: Path, plugins) -> List:
     return out
 
 
-def _manifest_path(out_dir: Path, plugin_name: str) -> Path:
-    return Path(out_dir) / 'FSFTools' / 'hair_fit' / (Path(plugin_name).stem + '.json')
+def _manifest(plugin_name: str) -> Path:
+    """The hair stage's FitCache manifest, relative to the output folder."""
+    return Path('FSFTools') / 'hair_fit' / (Path(plugin_name).stem + '.json')
 
 
 def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_PLUGIN,
@@ -662,11 +657,8 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
             if child is not None:
                 child_groups.setdefault(key, (head, []))[1].append((child, cfg))
 
-    manifest_path = _manifest_path(out_dir, plugin_name)
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        manifest = {}
+    from fsftools.fit_cache import FitCache
+    cache = FitCache(out_dir, _manifest(plugin_name))
     plugin_path = out_dir / plugin_name
     fresh = {}
     by_prefix: Dict[str, list] = {}
@@ -711,8 +703,9 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
                                      [m.model, *[f'{s.signature}:{bytes(s.data).hex()}' for s in m.source.subrecords],
                                       *part_files(plugins, files, m.source)]])
                 fresh[f.edid] = f.digest
-                done = manifest.get(f.edid) == f.digest and all(
-                    (out_dir / 'Meshes' / m.model.replace('\\', '/')).exists() for m in members)
+                done = cache.is_current(
+                    f.edid, f.digest, [Path('Meshes') / m.model.replace('\\', '/') for m in members],
+                    [Path(v.replace('\\', '/')) / 'morph.dat' for m in members for v in m.morphs.values()])
                 if done or dry_run:
                     kept += done
                     for m in members:         # a kind with no keys wasn't written
@@ -726,6 +719,7 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
                         dest = out_dir / rel
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         dest.write_bytes(data)
+                    cache.wrote(f.edid, f.digest, [rel for m in members for rel in m.files])
                     refit += 1
                     if verbose:
                         log(f'    {f.edid}: {f.stats}')
@@ -736,7 +730,7 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
         log(f'    skipped {edid}: {why}')
     total = sum(len(f) for d in (by_prefix, child_by_prefix) for _, f in d.values())
     if dry_run:
-        log(f'  Hair: would fit {total - sum(1 for e, d in fresh.items() if manifest.get(e) == d)} of '
+        log(f'  Hair: would fit {total - sum(1 for e, d in fresh.items() if cache.digest(e) == d)} of '
             f'{total}; {len(set(skipped))} skipped')
         return None
     if not total and not plugin_path.exists():
@@ -756,10 +750,9 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
             return tables[stem]
     write_records(plugin_path, masters, [(p, a, f) for d in (by_prefix, child_by_prefix)
                                          for p, (a, f) in sorted(d.items())],
-                  plugins, strings_for, 'FSFTools hair fit', prune=list(by_prefix),
+                  plugins, strings_for, 'FSFTools hair fit',
                   chargen=chargen_lists(plugins, plugin_name, player_plugins(races, data_dir, plugins)))
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(json.dumps(dict(sorted(fresh.items())), indent=1), encoding='utf-8')
+    removed = cache.save()
     log(f'  Hair: {total} fitted hairs in {plugin_path} ({refit} refitted, {kept} up to date); '
-        f'{len(set(skipped))} skipped')
+        f'{len(set(skipped))} skipped' + (f'; {removed} files no fit uses any more deleted' if removed else ''))
     return plugin_path

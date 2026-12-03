@@ -226,13 +226,34 @@ def test_a_rerun_fits_nothing_and_keeps_formids(fitted):
     assert after == before
 
 
+def model_files(out, recs, edid):
+    """The fitted nif of a hair and the meshes it names."""
+    from fsftools.hair_fit import nif_mesh_names
+    nif = out / 'Meshes' / recs[('HDPT', edid)].get_subrecord('MODL').data.rstrip(b'\0').decode().replace('\\', '/')
+    return nif, [out / 'Geometries' / (n.replace('\\', '/') + '.mesh') for n in nif_mesh_names(nif.read_bytes())]
+
+
+def test_a_hair_missing_a_mesh_is_refitted(fitted):
+    """Up to date used to mean the nif was there: a deleted mesh stayed deleted, the hair invisible."""
+    tmp, out, _ = fitted
+    _, recs = records(out / 'FSFHair.esm')
+    _, meshes = model_files(out, recs, 'FSFCanine_Female_Hair_Cropped')
+    meshes[0].unlink()
+    log = hair_only(out, tmp / 'races')
+    assert '1 refitted, 5 up to date' in log, log
+    assert meshes[0].is_file()
+
+
 def test_an_excluded_hair_loses_its_records(fitted):
     tmp, out, _ = fitted
     before = {k: int(r.form_id.value) for k, r in records(out / 'FSFHair.esm')[1].items()}
+    nif, meshes = model_files(out, records(out / 'FSFHair.esm')[1], 'FSFCanine_Female_Hair_Flat_Top')
     again = tmp / 'again'
     again.mkdir()
     log = hair_only(out, races_with(again, HAIRS, ['*Flat_Top']))
     assert '0 refitted, 4 up to date' in log, log
+    assert 'files no fit uses any more deleted' in log, log
+    assert not nif.exists() and not any(m.exists() for m in meshes), 'its files go with it'
     _, recs = records(out / 'FSFHair.esm')
     assert ('HDPT', 'FSFCanine_Female_Hair_Flat_Top') not in recs
     assert ('MRPH', 'MORPH_FSFCanine_Male_Hair_Flat_Top') not in recs
