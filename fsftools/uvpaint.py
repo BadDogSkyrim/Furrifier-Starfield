@@ -181,11 +181,38 @@ def _dilate(out, filled, steps):
 _SRGB_TO_LINEAR = {29: 28, 72: 71, 75: 74, 78: 77, 91: 87, 93: 88, 99: 98}
 
 
+def _plain_dds(b: bytes):
+    """An uncompressed DDS's top mip as uint8 H x W x C, or None for any other kind. Pillow decodes
+    these a byte at a time, which was most of FaceGen's texture loading; the values are Pillow's
+    (tests/test_uv_transfer.py compares):
+    - DX10 RGBA8 (DXGI 28, 29) and R8 (61);
+    - a legacy header's 8-bit red (vanilla's face masks), which Pillow reads as RGB with green and
+      blue 0."""
+    if len(b) < 128 or b[:4] != b'DDS ':
+        return None
+    h, w = struct.unpack_from('<II', b, 12)
+    pf_flags, fourcc, bits, rmask, gmask, bmask, amask = struct.unpack_from('<I4sIIIII', b, 80)
+    if pf_flags & 0x4 and fourcc == b'DX10':
+        channels = {28: 4, 29: 4, 61: 1}.get(struct.unpack_from('<I', b, 128)[0])
+        if channels is None or len(b) < 148 + h * w * channels:
+            return None
+        return np.frombuffer(b, np.uint8, h * w * channels, 148).reshape(h, w, channels)
+    if pf_flags == 0x40 and bits == 8 and (rmask, gmask, bmask, amask) == (0xFF, 0, 0, 0) \
+            and len(b) >= 128 + h * w:
+        out = np.zeros((h, w, 3), np.uint8)
+        out[..., 0] = np.frombuffer(b, np.uint8, h * w, 128).reshape(h, w)
+        return out
+    return None
+
+
 def load_image(path):
     """An image file as float32, rows top first, H x W x C, 0..1."""
     from PIL import Image
     if path.lower().endswith('.dds'):
         b = bytearray(open(path, 'rb').read())
+        plain = _plain_dds(b)
+        if plain is not None:
+            return (plain.astype(np.float64) / 255.0).astype(np.float32)
         if b[84:88] == b'DX10':
             fmt = struct.unpack_from('<I', b, 128)[0]
             if fmt in _SRGB_TO_LINEAR:

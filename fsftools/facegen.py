@@ -161,22 +161,14 @@ def _udec(u: np.ndarray) -> np.ndarray:
 
 
 def _load_morphs(path: Path) -> Dict[str, MorphKey]:
-    from pyn.sf_morph import MorphFile, _half_to_float, _marker_bits
-    mf = MorphFile.from_file(str(path))
-    rows = {n: [] for n in mf.morph_names}
-    for v, (start, marker) in enumerate(mf.offsets):
-        for i, k in enumerate(_marker_bits(marker)):
-            rows[mf.morph_names[k]].append((v, start + i))
+    """A morph.dat's keys, each with only the vertices it moves (fsftools.morphdat)."""
+    from fsftools import morphdat
+    md = morphdat.read(path)
     out = {}
-    for name, items in rows.items():
-        if not items:
-            continue
-        records = [mf.records[r] for _, r in items]
-        out[name] = MorphKey(
-            np.array([v for v, _ in items]),
-            np.array([[_half_to_float(x) for x in r[:3]] for r in records], np.float64),
-            _udec(np.array([r[4] for r in records], np.uint32)),
-            _udec(np.array([r[5] for r in records], np.uint32)))
+    for k, name in enumerate(md.names):
+        v, r = md.key(k)
+        if len(v):
+            out[name] = MorphKey(v, md.pos[r], md.normal[r], md.tangent[r])
     return out
 
 

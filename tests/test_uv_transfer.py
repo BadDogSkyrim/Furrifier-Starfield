@@ -102,3 +102,26 @@ def TEST_UV_TRANSFER_UV_HELPERS_AGREE():
     b, ok2 = uvpaint._uv_linear(src, tgt)
     assert TT.is_true(np.array_equal(a, b) and np.array_equal(ok, ok2), "_uv_linear agrees")
     assert TT.is_true(np.array_equal(U._rotations(a), uvpaint._rotations(b)), "_rotations agrees")
+
+
+@TT.requires_assets('SF')
+def TEST_UV_TRANSFER_PLAIN_DDS_AS_PILLOW():
+    """Uncompressed face textures are read with numpy (Pillow decodes them a byte at a time); the
+    values must be Pillow's: a DX10 RGBA colour and a legacy 8-bit mask, which Pillow reads as RGB."""
+    import io
+    import struct
+    import numpy as np
+    from PIL import Image
+    from fsftools import uvpaint
+    faces = os.path.join(TT.SF_ASSETS, 'textures', 'actors', 'human', 'faces', 'chargen')
+    for name in ('fct_cheeks_mask.dds', 'female_af_md1_sk0_color.dds'):
+        path = os.path.join(faces, name)
+        b = bytearray(open(path, 'rb').read())
+        assert TT.is_true(uvpaint._plain_dds(bytes(b)) is not None, f"{name} takes the numpy path")
+        if b[84:88] == b'DX10' and struct.unpack_from('<I', b, 128)[0] in uvpaint._SRGB_TO_LINEAR:
+            struct.pack_into('<I', b, 128, uvpaint._SRGB_TO_LINEAR[struct.unpack_from('<I', b, 128)[0]])
+        im = Image.open(io.BytesIO(bytes(b)))
+        im.load()
+        want = np.asarray(im, np.float64) / 255.0
+        want = (want[..., None] if want.ndim == 2 else want).astype(np.float32)
+        assert TT.is_true(np.array_equal(uvpaint.load_image(path), want), f"{name} as Pillow reads it")

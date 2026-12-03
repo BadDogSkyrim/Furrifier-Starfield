@@ -568,10 +568,6 @@ class Key:
         return np.linalg.norm(self.pos, axis=1) >= EPSILON
 
 
-def _udec(u: np.ndarray) -> np.ndarray:
-    return np.stack([((u >> s) & 1023) / 511.5 - 1.0 for s in (0, 10, 20)], axis=-1)
-
-
 def _dec3n(v: np.ndarray) -> np.ndarray:
     """Encode deltas as DEC3N with w = 1, truncating as vanilla's writer does (a hair over, so a
     decoded code comes back as itself)."""
@@ -579,61 +575,31 @@ def _dec3n(v: np.ndarray) -> np.ndarray:
     return (c[:, 0] | (c[:, 1] << 10) | (c[:, 2] << 20) | (1 << 30)).astype(np.uint32)
 
 
-# morph.dat, as pyn.sf_morph reads and writes it: a header, the key names, then a record per
-# (vertex, key that moves it) and a start and 128-bit key marker per vertex. Read and written here
-# with numpy, a face's worth at a time; the bytes are pyn's (tests/test_hair_fit.py compares).
-_MORPH_HEADER = struct.Struct('<4sIII')        # magic, axes, vertices, keys
-_MORPH_RECORD = np.dtype([('x', '<u2'), ('y', '<u2'), ('z', '<u2'), ('color', '<u2'),
-                          ('normal', '<u4'), ('tangent', '<u4')])
-_MORPH_MAX_KEYS = 128
-
-
-def _marker_bits(markers: np.ndarray) -> np.ndarray:
-    """(n, 4) uint32 markers -> (n, 128) bool: key k is bit k%32 of word k//32."""
-    return ((markers[:, :, None] >> np.arange(32, dtype=np.uint32)) & 1).reshape(len(markers), -1).astype(bool)
-
-
 def load_keys(path: Path, num_verts: int) -> Dict[str, Key]:
     """A morph.dat as dense keys, in its file's key order."""
-    from pyn.sf_morph import MAGIC
-    data = Path(path).read_bytes()
-    magic, _axes, verts, nkeys = _MORPH_HEADER.unpack_from(data, 0)
-    if magic != MAGIC:
-        raise ValueError(f'{path}: not a morph.dat')
-    if verts != num_verts:
-        raise ValueError(f'{path}: {verts} vertices, the mesh has {num_verts}')
-    at, names = _MORPH_HEADER.size, []
-    for _ in range(nkeys):
-        (n,) = struct.unpack_from('<I', data, at)
-        names.append(data[at + 4:at + 4 + n].decode('utf-8'))
-        at += 4 + n
-    nrec, noff = struct.unpack_from('<II', data, at)
-    at += 8
-    rec = np.frombuffer(data, _MORPH_RECORD, nrec, at)
-    offsets = np.frombuffer(data, '<u4', noff * 5, at + nrec * _MORPH_RECORD.itemsize).reshape(noff, 5)
-    pos = np.stack([rec['x'], rec['y'], rec['z']], 1).view(np.float16).astype(np.float64)
-    nrm, tan = _udec(rec['normal'].astype(np.uint32)), _udec(rec['tangent'].astype(np.uint32))
-    bits = _marker_bits(offsets[:, 1:].astype(np.uint32))
-    # A vertex's records are its set bits in ascending order, from its start.
-    slot = offsets[:, :1].astype(np.int64) + np.cumsum(bits, 1) - 1
+    from fsftools import morphdat
+    md = morphdat.read(path)
+    if md.num_verts != num_verts:
+        raise ValueError(f'{path}: {md.num_verts} vertices, the mesh has {num_verts}')
     out = {}
-    for k, name in enumerate(names):
-        v = np.nonzero(bits[:, k])[0]
+    for k, name in enumerate(md.names):
+        v, r = md.key(k)
         key = out[name] = Key(np.zeros((num_verts, 3)), np.zeros((num_verts, 3)), np.zeros((num_verts, 3)))
-        r = slot[v, k]
-        key.pos[v], key.normal[v], key.tangent[v] = pos[r], nrm[r], tan[r]
+        key.pos[v], key.normal[v], key.tangent[v] = md.pos[r], md.normal[r], md.tangent[r]
     return out
 
 
 def write_keys(keys: Dict[str, Key], num_verts: int) -> bytes:
-    """A morph.dat of the keys, in their order. A vertex gets a record for each key that moves it."""
+    """A morph.dat of the keys, in their order. A vertex gets a record for each key that moves it.
+    The bytes are pyn.sf_morph's (tests/test_hair_fit.py)."""
+    from fsftools import morphdat
     from pyn.sf_morph import MAGIC, NUM_AXIS
     names = list(keys)
-    if len(names) > _MORPH_MAX_KEYS:
-        raise ValueError(f'{len(names)} morph keys: a morph.dat holds {_MORPH_MAX_KEYS}')
+    if len(names) > morphdat.MAX_KEYS:
+        raise ValueError(f'{len(names)} morph keys: a morph.dat holds {morphdat.MAX_KEYS}')
     moved = np.stack([keys[n].moved() for n in names], 1) if names else np.zeros((num_verts, 0), bool)
     v, k = np.nonzero(moved)                   # by vertex, then key: the records' order
-    rec = np.zeros(len(v), _MORPH_RECORD)
+    rec = np.zeros(len(v), morphdat.RECORD)
     if names:
         pos = np.stack([keys[n].pos.astype(np.float16).view(np.uint16) for n in names])    # (keys, verts, 3)
         rec['x'], rec['y'], rec['z'] = pos[k, v, 0], pos[k, v, 1], pos[k, v, 2]
@@ -642,11 +608,11 @@ def write_keys(keys: Dict[str, Key], num_verts: int) -> bytes:
     counts = moved.sum(1)
     offsets = np.zeros((num_verts, 5), '<u4')
     offsets[:, 0] = np.concatenate([[0], np.cumsum(counts)[:-1]]) if num_verts else []
-    wide = np.zeros((num_verts, _MORPH_MAX_KEYS), np.uint64)
+    wide = np.zeros((num_verts, morphdat.MAX_KEYS), np.uint64)
     wide[:, :moved.shape[1]] = moved
     words = (wide.reshape(num_verts, 4, 32) << np.arange(32, dtype=np.uint64)).sum(2)
     offsets[:, 1:] = words.astype('<u4')
-    out = bytearray(_MORPH_HEADER.pack(MAGIC, NUM_AXIS, num_verts, len(names)))
+    out = bytearray(morphdat.HEADER.pack(MAGIC, NUM_AXIS, num_verts, len(names)))
     for n in names:
         nb = n.encode('utf-8')
         out += struct.pack('<I', len(nb)) + nb
