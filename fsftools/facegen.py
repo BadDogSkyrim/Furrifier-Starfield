@@ -686,112 +686,171 @@ def _weights(change) -> Dict[str, float]:
     return weights
 
 
+@dataclass
+class FaceGenContext:
+    """What one bake shares across NPCs: where it reads and writes, and what it has already read
+    (part sources, face tones, textures, region maps) or written (meshes, linked maps)."""
+    data_dir: Path
+    out_dir: Path
+    plugins: object
+    work: Path                            # scratch for texconv
+    assets: Optional[Path] = None
+    sources: Dict[str, Optional[PartSource]] = field(default_factory=dict)   # by HDPT EditorID
+    tones: Dict[str, Tuple[Dict[str, List[str]], Optional[str]]] = field(default_factory=dict)
+    textures: Dict = field(default_factory=dict)          # _load's cache
+    face_maps: Dict[str, 'FaceMaps'] = field(default_factory=dict)
+    written: set = field(default_factory=set)             # mesh names written
+    shared: Dict[str, Path] = field(default_factory=dict)  # _link_or_write's cache
+    normals: List[Tuple[Path, np.ndarray]] = field(default_factory=list)   # waiting for texconv
+    problems: List[str] = field(default_factory=list)
+    missing: Dict[Tuple[str, Optional[str]], List[str]] = field(default_factory=dict)
+
+    def race_tones(self, appearance):
+        """({phenotype: texture per skin tone}, the race's FSTT), read once per race."""
+        edid = appearance.cfg.editorid
+        if edid not in self.tones:
+            race = appearance.race
+            fstt = next((records.text(s) for s in race.subrecords if s.signature == 'FSTT'), None)
+            self.tones[edid] = (_face_tones(race, appearance.avm), fstt)
+        return self.tones[edid]
+
+    def maps(self, appearance) -> 'FaceMaps':
+        edid = appearance.cfg.editorid
+        if edid not in self.face_maps:
+            fctp = next((records.text(s) for s in appearance.race.subrecords if s.signature == 'FCTP'),
+                        DEFAULT_FCTP)
+            self.face_maps[edid] = FaceMaps(self.data_dir, fctp, appearance.regions, self.work)
+        return self.face_maps[edid]
+
+    def part_source(self, hdpt, kept) -> Optional[PartSource]:
+        """A head part's meshes and morphs, read once. A kept hair that can't be read is left out
+        (it's an experiment), noted in problems; any other part's failure stops the bake."""
+        if hdpt.editor_id not in self.sources:
+            try:
+                self.sources[hdpt.editor_id] = load_part_source(self.data_dir, hdpt, self.plugins,
+                                                                self.assets, self.out_dir)
+            except (OSError, ValueError) as e:
+                if hdpt.editor_id not in kept:
+                    raise
+                self.sources[hdpt.editor_id] = None
+                self.problems.append(f"kept hair {hdpt.editor_id} left out of the bake: {e}"
+                                     + ("" if self.assets else " (give --assets for vanilla parts)"))
+        return self.sources[hdpt.editor_id]
+
+    def flush_normals(self, at_least: int = 1):
+        if len(self.normals) >= at_least:
+            write_normals(self.normals, self.work)
+            self.normals = []
+
+
+@dataclass
+class FacePlan:
+    """One NPC's bake, from its records: nothing read from disk yet."""
+    change: object
+    appearance: object
+    phenotype: str                        # a child's: the sex's default
+    default: str                          # the sex's default phenotype
+    bases: List[str]                      # the phenotype's texture per skin tone
+    tones: Dict[str, List[str]]           # every phenotype's, for the region blend
+    home: str                             # the plugin the NPC is defined in
+    ident: str                            # its object ID, as FaceGen files are named
+    parts: List                           # its head parts, extra parts included
+    kept: set                             # EditorIDs of its kept hair (and their extra parts)
+
+
+def plan_npc_face(change, appearance, ctx: FaceGenContext) -> Optional[FacePlan]:
+    """What to bake for one NPC, or None when it can't be (noted in ctx.missing or ctx.problems)."""
+    from fsftools import formids
+    from fsftools.formid_remap import defining_plugin
+    tones, fstt = ctx.race_tones(appearance)
+    who = change.npc_editorid
+    default = ('female' if change.sex == 'FEMALE' else 'male') + '_default'
+    phenotype = change.phenotype or default          # a child has none: the default all over
+    bases = tones.get(phenotype)
+    if bases is None:
+        ctx.missing.setdefault((phenotype, fstt), []).append(who)
+        return None
+    if change.new_ston >= len(bases):
+        ctx.problems.append(f"{who}: skin tone {change.new_ston} is past the {len(bases)} of {phenotype}")
+        return None
+    return FacePlan(
+        change, appearance, phenotype, default, bases, tones,
+        home=defining_plugin(change.source, ctx.plugins).file_path.name,
+        ident=f'{formids.object_id(int(change.source.form_id.value), change.source.plugin):08X}',
+        parts=_with_extra_parts(change.head_parts, ctx.plugins),
+        kept={h.editor_id for h in _with_extra_parts(change.kept_hair, ctx.plugins)})
+
+
+def bake_geometry(plan: FacePlan, ctx: FaceGenContext) -> List:
+    """The NPC's head nif and the meshes it names, each mesh written once. Returns the parts baked."""
+    weights = _weights(plan.change)
+    shapes, baked = [], []
+    for hdpt in plan.parts:
+        if hdpt.get_subrecord('MODL') is None:
+            continue
+        source = ctx.part_source(hdpt, plan.kept)
+        if source is None:
+            continue
+        mesh = bake_mesh(source, weights)
+        if mesh.name not in ctx.written:
+            path = ctx.out_dir / 'Geometries' / (mesh.name.replace('\\', os.sep) + '.mesh')
+            safe_write.write_bytes(path, mesh.data)
+            ctx.written.add(mesh.name)
+        shapes.append((hdpt.editor_id, source, mesh))
+        baked.append(hdpt)
+    nif = ctx.out_dir / 'Meshes' / 'Actors' / 'Character' / 'FaceGenData' / 'FaceGeom' / plan.home / f'{plan.ident}.NIF'
+    safe_write.write_bytes(nif, build_nif(shapes))
+    return baked
+
+
+def bake_textures(plan: FacePlan, baked_parts: List, ctx: FaceGenContext):
+    """The NPC's colour, AO, roughness and normal maps. Normals wait in ctx for texconv."""
+    change, appearance = plan.change, plan.appearance
+    tex = ctx.out_dir / 'Textures' / 'Actors' / 'Character' / 'FaceCustomization' / plan.home
+    tex.mkdir(parents=True, exist_ok=True)
+    maps = ctx.maps(appearance)
+    region = maps.region_weights(plan.phenotype, plan.default, change.morph_groups)
+    bases = {}
+    for phenotype, weight in region.items():
+        listed = plan.tones.get(phenotype) or plan.bases
+        path = listed[min(change.new_ston, len(listed) - 1)]
+        bases[path] = bases[path] + weight if path in bases else weight
+    # Follicle masks (a hair's or beard's NAM3) paint on top of the tints, at full strength.
+    follicles = follicle_layers(mask_painting_parts(baked_parts, plan.kept), change.source, appearance.avm)
+    layers = [(t.texture, t.color, t.intensity) for t in change.tints]
+    layers += [(path, colour, FULL_INTENSITY) for path, colour in follicles]
+    write_color_dds(tex / f'{plan.ident}_Color.dds',
+                    composite_face(ctx.data_dir, bases, layers, ctx.textures, ctx.assets, ctx.out_dir))
+    for suffix in ('ao', 'rough'):
+        channel = maps.blend(suffix, region)[..., 0]
+        if suffix == 'rough' and follicles:
+            channel = follicle_rough(channel, [(_load(ctx.data_dir, p, ctx.textures, ctx.assets, ctx.out_dir), c)
+                                              for p, c in follicles])
+        _link_or_write(ctx.shared, tex / f'{plan.ident}_{suffix}.dds', lambda p, c=channel: write_r8_dds(p, c))
+    ctx.normals.append((tex / f'{plan.ident}_Normal.dds', maps.blend('normal', region)))
+    ctx.flush_normals(at_least=40)
+
+
 def bake_all(changes, appearances, plugins, data_dir, out_dir, log=print,
              assets: Optional[Path] = None) -> Tuple[int, List[str]]:
-    from fsftools.formid_remap import defining_plugin
     """Bake every planned NPC under out_dir. Returns (baked, problems)."""
-    data_dir, out_dir = Path(data_dir), Path(out_dir)
-    sources: Dict[str, PartSource] = {}
-    tones_by_race = {}
-    textures: Dict = {}
-    written = set()
-    problems = []
-    baked = 0
-    missing = {}
-    face_maps: Dict[str, FaceMaps] = {}
-    shared: Dict[str, Path] = {}
-    normals: List[Tuple[Path, np.ndarray]] = []
+    from fsftools.progress import Progress
     # A child race wears its adult race's face: same FSTT, FCTP and face regions.
     by_child = {a.cfg.child_race_editorid: a for a in appearances.values() if a.cfg.child_race_editorid}
-    from fsftools.progress import Progress
+    baked = 0
     with tempfile.TemporaryDirectory() as td, Progress('FaceGen', len(changes)) as bar:
-        work = Path(td)
+        ctx = FaceGenContext(Path(data_dir), Path(out_dir), plugins, Path(td), assets)
         for change in changes:
             bar.update(1, change.npc_editorid)
             appearance = appearances.get(change.new_race_edid) or by_child[change.new_race_edid]
-            race = appearance.race
-            if appearance.cfg.editorid not in tones_by_race:
-                fstt = next((records.text(s) for s in race.subrecords if s.signature == 'FSTT'), None)
-                tones_by_race[appearance.cfg.editorid] = (_face_tones(race, appearance.avm), fstt)
-            tones, fstt = tones_by_race[appearance.cfg.editorid]
-            who = change.npc_editorid
-            default = ('female' if change.sex == 'FEMALE' else 'male') + '_default'
-            # A child has no phenotype: its face is the sex's default all over.
-            phenotype = change.phenotype or default
-            base_list = tones.get(phenotype)
-            if base_list is None:
-                missing.setdefault((phenotype, fstt), []).append(who)
+            plan = plan_npc_face(change, appearance, ctx)
+            if plan is None:
                 continue
-            if change.new_ston >= len(base_list):
-                problems.append(f"{who}: skin tone {change.new_ston} is past the {len(base_list)} of {phenotype}")
-                continue
-            home = defining_plugin(change.source, plugins).file_path.name
-            from fsftools import formids
-            ident = f'{formids.object_id(int(change.source.form_id.value), change.source.plugin):08X}'
-
-            shapes, baked_parts = [], []
-            weights = _weights(change)
-            kept = {h.editor_id for h in _with_extra_parts(change.kept_hair, plugins)}
-            for hdpt in _with_extra_parts(change.head_parts, plugins):
-                if hdpt.get_subrecord('MODL') is None:
-                    continue
-                if hdpt.editor_id not in sources:
-                    try:
-                        sources[hdpt.editor_id] = load_part_source(data_dir, hdpt, plugins, assets, out_dir)
-                    except (OSError, ValueError) as e:
-                        if hdpt.editor_id not in kept:
-                            raise
-                        # A kept hair is an experiment: one that can't be read is left off, not fatal.
-                        sources[hdpt.editor_id] = None
-                        problems.append(f"kept hair {hdpt.editor_id} left out of the bake: {e}"
-                                        + ("" if assets else " (give --assets for vanilla parts)"))
-                source = sources[hdpt.editor_id]
-                if source is None:
-                    continue
-                mesh = bake_mesh(source, weights)
-                if mesh.name not in written:
-                    path = out_dir / 'Geometries' / (mesh.name.replace('\\', os.sep) + '.mesh')
-                    safe_write.write_bytes(path, mesh.data)
-                    written.add(mesh.name)
-                shapes.append((hdpt.editor_id, source, mesh))
-                baked_parts.append((hdpt, source, mesh))
-
-            nif = out_dir / 'Meshes' / 'Actors' / 'Character' / 'FaceGenData' / 'FaceGeom' / home / f'{ident}.NIF'
-            safe_write.write_bytes(nif, build_nif(shapes))
-
-            tex = out_dir / 'Textures' / 'Actors' / 'Character' / 'FaceCustomization' / home
-            tex.mkdir(parents=True, exist_ok=True)
-            maps = face_maps.get(appearance.cfg.editorid)
-            if maps is None:
-                fctp = next((records.text(s) for s in race.subrecords if s.signature == 'FCTP'), DEFAULT_FCTP)
-                maps = face_maps[appearance.cfg.editorid] = FaceMaps(data_dir, fctp, appearance.regions, work)
-            region = maps.region_weights(phenotype, default, change.morph_groups)
-            bases = {}
-            for who, weight in region.items():
-                listed = tones.get(who) or base_list
-                path = listed[min(change.new_ston, len(listed) - 1)]
-                bases[path] = bases[path] + weight if path in bases else weight
-            # Follicle masks (a hair's or beard's NAM3) paint on top of the tints, at full strength.
-            follicles = follicle_layers(mask_painting_parts([h for h, _, _ in baked_parts], kept),
-                                        change.source, appearance.avm)
-            layers = [(t.texture, t.color, t.intensity) for t in change.tints]
-            layers += [(path, colour, FULL_INTENSITY) for path, colour in follicles]
-            write_color_dds(tex / f'{ident}_Color.dds', composite_face(data_dir, bases, layers, textures, assets, out_dir))
-            for suffix, source_suffix in (('ao', 'ao'), ('rough', 'rough')):
-                channel = maps.blend(source_suffix, region)[..., 0]
-                if suffix == 'rough' and follicles:
-                    channel = follicle_rough(channel, [(_load(data_dir, p, textures, assets, out_dir), c)
-                                                      for p, c in follicles])
-                _link_or_write(shared, tex / f'{ident}_{suffix}.dds', lambda p, c=channel: write_r8_dds(p, c))
-            normals.append((tex / f'{ident}_Normal.dds', maps.blend('normal', region)))
-            if len(normals) >= 40:
-                write_normals(normals, work)
-                normals = []
+            bake_textures(plan, bake_geometry(plan, ctx), ctx)
             baked += 1
-        if normals:
-            write_normals(normals, work)
-    for (phenotype, fstt), names in missing.items():
-        problems.append(f"{len(names)} NPCs not baked: {phenotype} is not an entry of the race's face skin tones "
-                        f"({fstt}), and the CK bakes those with a black base. "
-                        f"First few: {', '.join(names[:5])}")
-    return baked, problems
+        ctx.flush_normals()
+    for (phenotype, fstt), names in ctx.missing.items():
+        ctx.problems.append(f"{len(names)} NPCs not baked: {phenotype} is not an entry of the race's face "
+                            f"skin tones ({fstt}), and the CK bakes those with a black base. "
+                            f"First few: {', '.join(names[:5])}")
+    return baked, ctx.problems

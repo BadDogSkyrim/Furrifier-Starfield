@@ -447,7 +447,7 @@ def write(r: Run) -> int:
         # own numbering, which a small master added after them would move (OutputPlugin refuses).
         piece_counts, piece_notes = add_race_pieces(out, plugins, r.order, data_dir, list(races))
         if any(c.written and c.new_race_edid in child_races for c in changes):
-            from fsftools.child_race import incapacitation_override
+            from fsftools.race_pieces import incapacitation_override
             perk, note = incapacitation_override(plugins, perk_strings)
             if perk is not None:
                 out.add_record(perk)
