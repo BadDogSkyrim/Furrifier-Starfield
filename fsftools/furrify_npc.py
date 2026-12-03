@@ -53,6 +53,58 @@ class DesignError(FurrifyError):
     """An [npcs.<EditorID>] design names something the race doesn't have. Says what it does have."""
 
 
+@dataclass
+class Planned:
+    """What plan_npc made of one NPC. `race`: the race it ends up with, for the counts and the log.
+    `change` when it's furrified; else `skipped` says why: 'human' (the odds or a pin),
+    'no_child_race' (a child whose race has none in the load order: `child_race` names what was
+    looked for) or 'no_config' (its race has no config)."""
+    race: str
+    change: Optional[NpcChange] = None
+    skipped: Optional[str] = None
+    adult_race: Optional[str] = None
+    child_race: Optional[str] = None
+
+
+def plan_npc(npc, edid: str, cls: str, child: bool, assigner, races, appearances, plugins,
+             design=None, keep_hair: bool = False, beard_rule=None) -> Planned:
+    """The plan for one NPC: its race (assigner), a child's race, the breed, tone and phenotype,
+    each from its design where it has one, then its looks (plan_individual_furrification). Raises
+    DesignError for a design that names what the race doesn't have."""
+    from fsftools.load_order import npc_sex
+    assigned = assigner.assign(edid, cls)
+    if assigned is None:
+        return Planned('ChildRace' if child else 'HumanRace', skipped='human')
+    race_edid, breed = assigned
+    child_race = None
+    if child:
+        child_race = races[race_edid].child_race_editorid if race_edid in races else None
+        if child_race is None or plugins.get_record_by_edid('RACE', child_race) is None:
+            return Planned('ChildRace', skipped='no_child_race', adult_race=race_edid, child_race=child_race)
+    planned = Planned(child_race or race_edid, adult_race=race_edid, child_race=child_race)
+    appearance = appearances.get(race_edid)
+    if appearance is None:
+        planned.skipped = 'no_config'
+        return planned
+
+    if design is not None and design.breed is not None:
+        names = [b.name for b in races[race_edid].breeds]
+        if design.breed not in names:
+            raise DesignError(f"{edid}: breed {design.breed} isn't one of {race_edid}'s: {', '.join(names)}")
+        breed = design.breed
+    sex = npc_sex(npc)
+    skin_tone = assigner.assign_skin_tone(edid, race_edid, breed, sex)
+    phenotype = None if child else assigner.assign_phenotype(edid, race_edid, breed, sex)
+    if design is not None:
+        skin_tone = skin_tone if design.skin_tone is None else design.skin_tone
+        phenotype = phenotype if design.phenotype is None or child else design.phenotype
+    planned.change = plan_individual_furrification(
+        npc, appearance, breed, skin_tone, phenotype, assigner,
+        keep_hair_from=plugins if keep_hair or (design and design.hair == 'keep') else None,
+        child_race=child_race, beard_rule=beard_rule, design=design, plugins=plugins)
+    return planned
+
+
 def plan_individual_furrification(npc_rec, appearance: RaceAppearance, breed_name: Optional[str],
                                   skin_tone: int, phenotype: Optional[str], assigner,
                                   keep_hair_from=None, child_race: Optional[str] = None,

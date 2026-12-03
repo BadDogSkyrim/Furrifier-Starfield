@@ -8,8 +8,9 @@ from fsftools.config import SchemeConfig, RaceConfig
 class RaceAssigner:
     """Assign a furry race (and breed) to each NPC deterministically.
 
-    The same EditorID always gets the same race and breed across runs.
-    Families share a race. Pinned NPCs override the probability system.
+    The same EditorID always gets the same race and breed across runs. Pinned NPCs override the
+    probability system. Families, aliases, quest copies and parents are the Kinship's (`kin`): a
+    group shares its race and breed; aliases and quest copies share their looks too.
     """
 
     def __init__(self, scheme: SchemeConfig, races: Dict[str, RaceConfig], kin=None):
@@ -20,46 +21,13 @@ class RaceAssigner:
         self.split: Dict[str, Dict[str, str]] = {}  # group -> its pins, when they disagree
         self._done: Dict[str, Optional[Tuple[str, Optional[str]]]] = {}
 
-        # Build family reverse-lookup: npc_editorid -> family lead editorid
-        # Families share race + breed but keep their own appearance signature.
-        self._family_lead: Dict[str, str] = {}
-        for family_name, members in scheme.families.items():
-            if members:
-                lead = members[0]
-                for m in members:
-                    self._family_lead[m] = lead
-
-        # Build alias reverse-lookup: npc_editorid -> alias lead editorid
-        # Aliases share EVERYTHING (same NPC in different contexts).
-        self._alias_lead: Dict[str, str] = {}
-        for alias_name, members in scheme.aliases.items():
-            if members:
-                lead = members[0]
-                for m in members:
-                    self._alias_lead[m] = lead
-
-    def signature_for(self, npc_editorid: str) -> str:
-        """The identity used for all hash-based choices.
-
-        Aliases: use lead (everything shared).
-        Families: use lead for race/breed only (appearance uses own ID).
-        Others: use own ID.
-        """
-        if npc_editorid in self._alias_lead:
-            return self._alias_lead[npc_editorid]
-        return self._family_lead.get(npc_editorid, npc_editorid)
-
     def appearance_signature_for(self, npc_editorid: str) -> str:
-        """The identity used for appearance choices (tone, headparts, tints).
-
-        Aliases share appearance, and so do quest copies (kinship). Families do NOT (each member
-        looks different).
-        """
-        if npc_editorid in self._alias_lead:
-            return self._alias_lead[npc_editorid]
-        if self.kin is not None and npc_editorid in self.kin.copy_lead:
-            return self.kin.copy_lead[npc_editorid]
-        return npc_editorid
+        """The identity used for appearance choices (tone, headparts, tints): an alias's or quest
+        copy's lead (Kinship.look_lead), else its own. Families do NOT share (each member looks
+        different)."""
+        if self.kin is None:
+            return npc_editorid
+        return self.kin.look_lead.get(npc_editorid, npc_editorid)
 
     def assign(self, npc_editorid: str, class_name: str) -> Optional[Tuple[str, Optional[str]]]:
         """Assign a race (and optional breed) for an NPC.
@@ -97,21 +65,14 @@ class RaceAssigner:
             self.why[npc_editorid] = f'parent {parent} ({how}) isn\'t a furrifiable NPC; by class'
         self.why.setdefault(npc_editorid, 'by class')
 
-        # Race/breed signature: aliases and families both use leader
-        effective_id = self.signature_for(npc_editorid)
-
-        # The class's own weights, else the default
+        # The class's own weights, else the default. A group member never gets here (_in_group).
         weights = self.scheme.class_probabilities.get(class_name) or self.scheme.proportions
         if not weights:
             return None
-
-        # Pick race
-        race_edid = _weighted_pick(effective_id, weights)
+        race_edid = _weighted_pick(npc_editorid, weights)
         if race_edid is None or race_edid == '_HUMAN':
             return None
-
-        # Pick breed within race
-        breed = self._pick_breed(effective_id, race_edid)
+        breed = self._pick_breed(npc_editorid, race_edid)
         return (race_edid, breed)
 
     def _in_group(self, edid: str, key: str):

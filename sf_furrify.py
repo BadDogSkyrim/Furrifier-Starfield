@@ -17,6 +17,7 @@ import argparse
 import fnmatch
 import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from fsftools.classify import Classifier
@@ -24,12 +25,12 @@ from fsftools.probability import RaceAssigner
 from fsftools.config import load_scheme, load_builtin, load_races
 from fsftools import report
 from fsftools.errors import FurrifyError
-from fsftools.load_order import active_order, load_plugins, npc_sex, order_for_plugin
+from fsftools.load_order import active_order, load_plugins, order_for_plugin
 from fsftools.plugin_loader import discover_data_dir
-from fsftools.crowd_builder import (CrowdError, RETIRED_PLUGIN, add_crowd, check_beard_colors,
+from fsftools.crowd_builder import (RETIRED_PLUGIN, add_crowd, check_beard_colors,
                                     check_beard_models, copy_skeleton, crowd_plan, crowd_skeleton_paths,
                                     write_test_batch)
-from fsftools.furrify_npc import DesignError, NpcChange, plan_individual_furrification
+from fsftools.furrify_npc import DesignError, plan_npc
 from fsftools.race_pieces import add_race_pieces
 from esplib import Plugin
 from fsftools.race_data import RaceAppearance, avm_index, race_avm, tint_plugin_path, without_tint_plugins
@@ -142,9 +143,54 @@ def main():
         return 2
 
 
-def run(args):
-    """The furrifier, from parsed arguments. Returns the exit code."""
+@dataclass
+class Run:
+    """One furrifier run: what each stage found, for the stages after it."""
+    args: argparse.Namespace
+    data_dir: Path = None
+    out_dir: Path = None
+    out_name: str = None
+    scheme: object = None
+    builtin: object = None
+    races: dict = None
+    crowds: object = None              # crowd_builder.CrowdPlan; None for an --only run
+    order: list = None
+    plugins: object = None
+    appearances: dict = field(default_factory=dict)
+    crowd_hair: object = None
+    kin: object = None
+    assigner: object = None
+    changes: list = field(default_factory=list)          # NpcChange, one per furrified NPC
+    final: dict = field(default_factory=dict)            # EditorID -> the race it ends up with
+    class_counts: dict = field(default_factory=dict)
+    race_counts: dict = field(default_factory=dict)
+    no_appearance: int = 0
+    human: int = 0
+    no_config: int = 0
+    plan_seconds: float = 0.0
 
+
+def run(args):
+    """The furrifier, from parsed arguments. Returns the exit code; a mistake the user can fix
+    raises FurrifyError (main prints it)."""
+    r = load_config(args)
+    load_world(r)
+    if fit_hair(r):
+        return 0
+    plan_all(r)
+    report_plan(r)
+    if args.dry_run:
+        return 0
+    errors = write(r)
+    bake(r)
+    args.refused = errors              # a count; write_output listed them (NOT WRITTEN)
+    return 1 if errors else 0
+
+
+def load_config(args) -> Run:
+    """The scheme, race and rule files, every mistake in them at once, and the crowd plan.
+    Nothing from the load order yet."""
+    r = Run(args)
     # Discover data directory: the scheme and race definitions default to the copies a mod
     # deploys there.
     data_dir = args.data or discover_data_dir()
@@ -152,30 +198,30 @@ def run(args):
     if args.overlay:
         from fsftools.overlay import overlay_roots
         data_dir = Path(overlay_roots([data_dir], args.overlay)[0][0])
+    r.data_dir = data_dir
     if args.scheme is None:
         args.scheme = Path(data_dir) / TOOLS_DATA / 'scheme.toml'
     if args.races is None:
         args.races = Path(data_dir) / TOOLS_DATA / 'races'
     for what, path, test in (('scheme', args.scheme, Path.is_file), ('races folder', args.races, Path.is_dir)):
         if not test(path):
-            print(f"ERROR: no {what} at {path}")
-            return 2
+            raise FurrifyError(f"no {what} at {path}")
 
     # Load configuration. The scheme's [run] gives the flags the command line left out.
-    scheme = load_scheme(args.scheme)
+    r.scheme = scheme = load_scheme(args.scheme)
     with_run_defaults(args, scheme.run, args.scheme.parent)
     if args.log and not getattr(args, 'logging', False):
         from fsftools import tee
         tee.start(args.log)                # from [run]: the lines above are only on the terminal
-    out_dir, out_name = resolve_out(args.out, data_dir)
+    r.out_dir, r.out_name = resolve_out(args.out, data_dir)
     print(f"Scheme: {args.scheme}")
-    print(f"Output: {out_dir / out_name}")
-    builtin = load_builtin(args.builtin)
-    races = load_races(args.races)
+    print(f"Output: {r.out_dir / r.out_name}")
+    r.builtin = builtin = load_builtin(args.builtin)
+    r.races = races = load_races(args.races)
     # Every mistake in the files, listed at once, before anything is loaded.
     from fsftools.classify import DEFAULT_CLASS
     from fsftools.config import check_names
-    problems = [f"{r.path.name}: {p}" for r in races.values() for p in r.problems]
+    problems = [f"{c.path.name}: {p}" for c in races.values() for p in c.problems]
     problems += [f"{args.scheme.name}: {p}" for p in
                  check_names(scheme, races, {rule.class_name for rule in builtin.rules} | {DEFAULT_CLASS})]
     if problems:
@@ -184,210 +230,171 @@ def run(args):
     print(f"Scheme: {len(scheme.class_probabilities)} classes, "
           f"{len(scheme.npc_assignments)} pinned NPCs")
     print(f"Rules: {len(builtin.rules)} classification rules")
-    print(f"Races: {', '.join(r.editorid for r in races.values())}")
+    print(f"Races: {', '.join(c.editorid for c in races.values())}")
 
     # What crowds will get; a bad configuration stops here.
-    crowds = None
     if not args.only or args.crowd_test:
-        try:
-            crowds = crowd_plan(races, scheme)
-        except CrowdError as e:
-            print(f"ERROR: {e}")
-            return 2
-        for line in crowds.warnings:
+        r.crowds = crowd_plan(races, scheme)
+        for line in r.crowds.warnings:
             print(f"  WARNING: {line}")
+    return r
 
-    classifier = Classifier(builtin.rules)
-    assigner = RaceAssigner(scheme, races)
 
-    # Build load order
+def load_world(r: Run):
+    """The load order and its plugins, and what each race offers in it. A configuration naming
+    something its plugins lack stops here."""
+    args, data_dir, races = r.args, r.data_dir, r.races
     t0 = time.time()
     if args.plugin:
         order = order_for_plugin(data_dir, args.plugin)
     else:
         order = active_order(data_dir, args.plugins_txt)
     # Our own previous output must not count as an override: its NPCs are no longer human.
-    order = [n for n in order if n.lower() != out_name.lower()]
-    if crowds and crowds.races and RETIRED_PLUGIN.lower() in (n.lower() for n in order):
+    order = [n for n in order if n.lower() != r.out_name.lower()]
+    if r.crowds and r.crowds.races and RETIRED_PLUGIN.lower() in (n.lower() for n in order):
         print(f"  WARNING: {RETIRED_PLUGIN} is in the load order. This plugin replaces it: disable it.")
     # The player plugins are alternatives; whichever is active must not change the result.
-    order = without_tint_plugins(order, [r.tint_plugin for r in races.values()])
-    plugins = load_plugins(data_dir, order, progress=True, missing=lambda n: print(f'  WARNING: {n} could not be loaded'))
+    r.order = order = without_tint_plugins(order, [c.tint_plugin for c in races.values()])
+    r.plugins = plugins = load_plugins(data_dir, order, progress=True,
+                                       missing=lambda n: print(f'  WARNING: {n} could not be loaded'))
     print(f"Loaded {len(order)} plugins in {time.time()-t0:.1f}s")
 
-    # What each race offers; a config naming something its plugins lack stops here.
     base_avm = avm_index(plugins, order)
-    if crowds:
-        try:
-            check_beard_colors(crowds, base_avm)
-            check_beard_models(crowds, data_dir)
-        except CrowdError as e:
-            print(f"ERROR: {e}")
-            return 2
-    appearances = {}
-    try:
-        for edid, r in races.items():
-            tint = None
-            if r.tint_plugin:
-                path = tint_plugin_path(r.tint_plugin, data_dir)
-                tint = Plugin.load(str(path), only_signatures={'AVMD'})
-                from fsftools import formids
-                formids.settle(tint, plugins)        # read from its own folder, without its masters
-                print(f"  {edid}: tints from {path}")
-            appearances[edid] = RaceAppearance(r, plugins, race_avm(base_avm, tint), data_dir)
-    except ValueError as e:
-        print(f"ERROR: {e}")
-        return 2
-    for appearance in appearances.values():
+    if r.crowds:
+        check_beard_colors(r.crowds, base_avm)
+        check_beard_models(r.crowds, data_dir)
+    for edid, c in races.items():
+        tint = None
+        if c.tint_plugin:
+            path = tint_plugin_path(c.tint_plugin, data_dir)
+            tint = Plugin.load(str(path), only_signatures={'AVMD'})
+            from fsftools import formids
+            formids.settle(tint, plugins)        # read from its own folder, without its masters
+            print(f"  {edid}: tints from {path}")
+        r.appearances[edid] = RaceAppearance(c, plugins, race_avm(base_avm, tint), data_dir)
+    for appearance in r.appearances.values():
         for line in appearance.warnings:
             print(f"  WARNING: {line}")
 
-    # Hair first: --keep-hair takes the fitted copies, so they must be in the load order.
-    crowd_hair = None
-    if args.hair or args.hair_only:
-        from fsftools import hair_stage
-        from fsftools.plugin_loader import use_plugin_file
-        t_hair = time.time()
-        print("\nFitting hair:")
-        try:
-            hair_plugin = hair_stage.run(plugins, data_dir, list(races.values()), out_dir, assets=args.assets,
-                                         ears_move_hair=not args.ears_fixed, dry_run=args.dry_run,
-                                         verbose=args.verbose)
-            if crowds and crowds.races:
-                from fsftools import crowd_hair as crowd_hair_stage
-                crowd_hair = crowd_hair_stage.fit(plugins, order, data_dir, crowds, races, out_dir,
-                                                  assets=args.assets, dry_run=args.dry_run,
-                                                  verbose=args.verbose)
-        except (ValueError, CrowdError) as e:
-            print(f"ERROR: {e}")
-            return 2
-        print(f"  ({time.time() - t_hair:.0f}s)")
-        if args.hair_only:
-            return 0
-        if hair_plugin is not None:
-            use_plugin_file(plugins, order, hair_plugin)
 
-    # Classify and assign all human NPCs
-    t1 = time.time()
-    individual_changes: list[NpcChange] = []
-    class_counts: dict[str, int] = {}
-    race_counts: dict[str, int] = {}
-    no_appearance = human = no_config = 0
+def fit_hair(r: Run) -> bool:
+    """Hair first (--hair): --keep-hair takes the fitted copies, so they must be in the load order.
+    True when the run ends here (--hair-only)."""
+    args = r.args
+    if not (args.hair or args.hair_only):
+        return False
+    from fsftools import hair_stage
+    from fsftools.plugin_loader import use_plugin_file
+    t_hair = time.time()
+    print("\nFitting hair:")
+    hair_plugin = hair_stage.run(r.plugins, r.data_dir, list(r.races.values()), r.out_dir, assets=args.assets,
+                                 ears_move_hair=not args.ears_fixed, dry_run=args.dry_run,
+                                 verbose=args.verbose)
+    if r.crowds and r.crowds.races:
+        from fsftools import crowd_hair as crowd_hair_stage
+        r.crowd_hair = crowd_hair_stage.fit(r.plugins, r.order, r.data_dir, r.crowds, r.races, r.out_dir,
+                                            assets=args.assets, dry_run=args.dry_run,
+                                            verbose=args.verbose)
+    print(f"  ({time.time() - t_hair:.0f}s)")
+    if args.hair_only:
+        return True
+    if hair_plugin is not None:
+        use_plugin_file(r.plugins, r.order, hair_plugin)
+    return False
 
-    # Everyone first: families, quest copies and parents reach past --only.
+
+def plan_all(r: Run):
+    """Classify every human NPC and plan each one's furrification (furrify_npc.plan_npc)."""
     from fsftools.kinship import Kinship, collect_people
-    people, entries = collect_people(plugins, order, classifier, data_dir)
-    assigner.kin = kin = Kinship(people, builtin.kin, scheme)
-    final: dict[str, str] = {}             # EditorID -> the race it ends up with, for the log
+    args, scheme, races = r.args, r.scheme, r.races
+    t1 = time.time()
+    # Everyone first: families, quest copies and parents reach past --only.
+    people, entries = collect_people(r.plugins, r.order, Classifier(r.builtin.rules), r.data_dir)
+    r.kin = kin = Kinship(people, r.builtin.kin, scheme)
+    r.assigner = assigner = RaceAssigner(scheme, races, kin)
     no_child_race = set()
     design_problems: list[str] = []
     designs = designs_by_npc(scheme, kin, design_problems)
 
+    def count(race):
+        r.race_counts[race] = r.race_counts.get(race, 0) + 1
+
     for npc, edid, cls, child in entries:
         if args.only and not matches(edid, args.only):
             continue
-        class_counts[cls] = class_counts.get(cls, 0) + 1
+        r.class_counts[cls] = r.class_counts.get(cls, 0) + 1
         if cls == 'CLASS_SKIP':
-            no_appearance += 1
+            r.no_appearance += 1
             continue
-
-        result = assigner.assign(edid, cls)
-
-        if result is None:
-            race_counts['HUMAN'] = race_counts.get('HUMAN', 0) + 1
-            final[edid] = 'ChildRace' if child else 'HumanRace'
-            human += 1
-            continue
-
-        race_edid, breed = result
-        child_race = None
-        if child:
-            child_race = races[race_edid].child_race_editorid if race_edid in races else None
-            if child_race is None or plugins.get_record_by_edid('RACE', child_race) is None:
-                if race_edid not in no_child_race:
-                    print(f"  WARNING: {race_edid} has no child race in the load order "
-                          f"({child_race or 'none in its TOML'}; sf_child_race makes it): its children stay human")
-                    no_child_race.add(race_edid)
-                race_counts['HUMAN'] = race_counts.get('HUMAN', 0) + 1
-                final[edid] = 'ChildRace'
-                human += 1
-                continue
-        race_counts[child_race or race_edid] = race_counts.get(child_race or race_edid, 0) + 1
-        final[edid] = child_race or race_edid
-
-        appearance = appearances.get(race_edid)
-        if appearance is None:
-            print(f"  WARNING: no race config for {race_edid}, skipping {edid}")
-            no_config += 1
-            continue
-
-        design = designs.get(edid)
-        if design is not None and design.breed is not None:
-            names = [b.name for b in races[race_edid].breeds]
-            if design.breed not in names:
-                design_problems.append(f"{edid}: breed {design.breed} isn't one of {race_edid}'s: {', '.join(names)}")
-            else:
-                breed = design.breed
-        skin_tone = assigner.assign_skin_tone(edid, race_edid, breed, npc_sex(npc))
-        phenotype = None if child else assigner.assign_phenotype(edid, race_edid, breed, npc_sex(npc))
-        if design is not None:
-            skin_tone = skin_tone if design.skin_tone is None else design.skin_tone
-            phenotype = phenotype if design.phenotype is None or child else design.phenotype
-
         try:
-            change = plan_individual_furrification(
-                npc, appearance, breed, skin_tone, phenotype, assigner,
-                keep_hair_from=plugins if args.keep_hair or (design and design.hair == 'keep') else None,
-                child_race=child_race, beard_rule=kin.beard_rule(edid), design=design, plugins=plugins)
+            planned = plan_npc(npc, edid, cls, child, assigner, races, r.appearances, r.plugins,
+                               design=designs.get(edid), keep_hair=args.keep_hair,
+                               beard_rule=kin.beard_rule(edid))
         except DesignError as e:
             design_problems.append(str(e))
             continue
-        individual_changes.append(change)
+        r.final[edid] = planned.race
+        if planned.skipped in ('human', 'no_child_race'):
+            if planned.skipped == 'no_child_race' and planned.adult_race not in no_child_race:
+                print(f"  WARNING: {planned.adult_race} has no child race in the load order "
+                      f"({planned.child_race or 'none in its TOML'}; sf_child_race makes it): its children stay human")
+                no_child_race.add(planned.adult_race)
+            count('HUMAN')
+            r.human += 1
+            continue
+        count(planned.race)
+        if planned.skipped == 'no_config':
+            print(f"  WARNING: no race config for {planned.adult_race}, skipping {edid}")
+            r.no_config += 1
+            continue
+        r.changes.append(planned.change)
 
     for name in sorted(set(scheme.npcs) - set(people)):
         print(f"  WARNING: [npcs.{name}] names no NPC in the load order")
     if design_problems:
-        print("\nERROR: the scheme's [npcs] designs have mistakes:")
-        for line in design_problems:
-            print('  ' + line.replace('\n', '\n  '))
-        return 2
+        raise FurrifyError("the scheme's [npcs] designs have mistakes:\n  "
+                           + '\n  '.join(line.replace('\n', '\n  ') for line in design_problems))
+    r.plan_seconds = time.time() - t1
 
-    elapsed = time.time() - t1
-    total = sum(class_counts.values())
-    print(f"\nClassified {total} NPCs in {elapsed:.1f}s:")
-    for cls, n in sorted(class_counts.items(), key=lambda x: -x[1]):
+
+def report_plan(r: Run):
+    """What the plan does: counts, families (--verbose), designs, and --show."""
+    args, races, scheme = r.args, r.races, r.scheme
+    total = sum(r.class_counts.values())
+    print(f"\nClassified {total} NPCs in {r.plan_seconds:.1f}s:")
+    for cls, n in sorted(r.class_counts.items(), key=lambda x: -x[1]):
         print(f"  {cls}: {n}")
 
     print("\nAssignment:")
-    for r, n in sorted(race_counts.items(), key=lambda x: -x[1]):
-        print(f"  {r}: {n}")
+    for race, n in sorted(r.race_counts.items(), key=lambda x: -x[1]):
+        print(f"  {race}: {n}")
 
-    report.detail(kinship_text(kin, assigner, final), args.verbose)
-    designed = [c for c in individual_changes if c.designed]
+    report.detail(kinship_text(r.kin, r.assigner, r.final), args.verbose)
+    designed = [c for c in r.changes if c.designed]
     if designed:
         print("\nDesigned NPCs:")
         for c in designed:
             print(f"  {c.npc_editorid} designed: {', '.join(c.designed)}")
 
-    print(f"\n{len(individual_changes)} individual NPCs to furrify")
-    if crowds:
-        print(f"Crowd shares: {crowds.shares or 'none'}; heads per race and breed: "
-              f"{ {r: {b: len(p) for b, p in plan.heads.items()} for r, plan in crowds.races.items()} }")
-    print(f"{no_appearance} have no appearance data and are not furrified")
-    if human:
-        print(f"{human} stay human (the odds gave them no furry race)")
-    if no_config:
-        print(f"{no_config} skipped: their race has no config")
+    print(f"\n{len(r.changes)} individual NPCs to furrify")
+    if r.crowds:
+        print(f"Crowd shares: {r.crowds.shares or 'none'}; heads per race and breed: "
+              f"{ {race: {b: len(p) for b, p in plan.heads.items()} for race, plan in r.crowds.races.items()} }")
+    print(f"{r.no_appearance} have no appearance data and are not furrified")
+    if r.human:
+        print(f"{r.human} stay human (the odds gave them no furry race)")
+    if r.no_config:
+        print(f"{r.no_config} skipped: their race has no config")
 
     report.detail('\nSample individual changes:\n' + '\n'.join(
         f"  {c.npc_editorid} -> {c.new_race_edid}/{c.breed_name} tone={c.new_ston} "
         f"{c.phenotype} parts={[h.editor_id for h in c.head_parts]} "
-        f"tints={[t.option for t in c.tints]}" for c in individual_changes[:10]), args.verbose)
+        f"tints={[t.option for t in c.tints]}" for c in r.changes[:10]), args.verbose)
 
     if args.show:
         from fsftools.npc_design import show
-        shown = [c for c in individual_changes if matches(c.npc_editorid, args.show)]
-        kids = {r.child_race_editorid for r in races.values() if r.child_race_editorid}
+        shown = [c for c in r.changes if matches(c.npc_editorid, args.show)]
+        kids = {c.child_race_editorid for c in races.values() if c.child_race_editorid}
         print("\n# --show: paste into the scheme, delete what you're happy with, edit the rest")
         for c in shown:
             own = scheme.npcs.get(c.npc_editorid)
@@ -396,36 +403,39 @@ def run(args):
         for name in sorted(g for g in args.show if not any(matches(c.npc_editorid, [g]) for c in shown)):
             print(f"# {name}: not furrified in this run (not found, excluded or human)")
         print("# end of --show")
-    if args.dry_run:
-        return 0
 
-    # Write the plugin
+
+def write(r: Run) -> int:
+    """The plugin: NPC overrides, outfits with the race's own pieces, the child perk, the crowd.
+    Returns how many NPCs were refused."""
     from fsftools.plugin_writer import write_output
+    args, races, plugins, data_dir, out_dir = r.args, r.races, r.plugins, r.data_dir, r.out_dir
+    changes, crowds = r.changes, r.crowds
 
     # Masters: Starfield.esm + any race plugins
     masters = ['Starfield.esm']
-    for r in races.values():
-        if r.plugin not in masters:
-            masters.append(r.plugin)
+    for c in races.values():
+        if c.plugin not in masters:
+            masters.append(c.plugin)
     # Kept hair fitted to a race's head comes from the hair plugin (hair_stage).
-    kept_from = {Path(h.plugin.file_path).name for c in individual_changes for h in c.kept_hair}
-    for name in [n for n in order if n in kept_from]:
+    kept_from = {Path(h.plugin.file_path).name for c in changes for h in c.kept_hair}
+    for name in [n for n in r.order if n in kept_from]:
         if name.lower() not in (m.lower() for m in masters):
             masters.append(name)
     if args.keep_hair:
-        kept = sum(len(c.kept_hair) for c in individual_changes)
-        unfitted = sorted({e for c in individual_changes for e in c.unfitted_hair})
-        print(f"  Kept hair: {kept - sum(len(c.unfitted_hair) for c in individual_changes)} fitted to "
+        kept = sum(len(c.kept_hair) for c in changes)
+        unfitted = sorted({e for c in changes for e in c.unfitted_hair})
+        print(f"  Kept hair: {kept - sum(len(c.unfitted_hair) for c in changes)} fitted to "
               f"the race's head; {len(unfitted)} hairs have no fitted copy and stay human")
         if unfitted and args.verbose:
             print('    ' + ', '.join(unfitted))
 
-    out_path = out_dir / out_name
+    out_path = out_dir / r.out_name
     out_dir.mkdir(parents=True, exist_ok=True)
     test_npcs, crowd_counts, crowd_notes = [], {}, []
     piece_counts, piece_notes = {}, []
 
-    child_races = {r.child_race_editorid for r in races.values() if r.child_race_editorid}
+    child_races = {c.child_race_editorid for c in races.values() if c.child_race_editorid}
 
     def perk_strings(plugin):
         from fsftools.string_table import load_all_string_tables
@@ -435,8 +445,8 @@ def run(args):
         nonlocal test_npcs, crowd_counts, crowd_notes, piece_counts, piece_notes
         # First: it can add masters, and the crowd records refer to each other by this plugin's
         # own numbering, which a small master added after them would move (OutputPlugin refuses).
-        piece_counts, piece_notes = add_race_pieces(out, plugins, order, data_dir, list(races))
-        if any(c.written and c.new_race_edid in child_races for c in individual_changes):
+        piece_counts, piece_notes = add_race_pieces(out, plugins, r.order, data_dir, list(races))
+        if any(c.written and c.new_race_edid in child_races for c in changes):
             from fsftools.child_race import incapacitation_override
             perk, note = incapacitation_override(plugins, perk_strings)
             if perk is not None:
@@ -445,18 +455,12 @@ def run(args):
                 piece_notes.append(note)
         if crowds:
             test_npcs, crowd_counts, crowd_notes = add_crowd(
-                out, plugins, order, data_dir, crowds, test_npcs=args.crowd_test,
-                keep_hair=args.keep_hair, crowd_hair=crowd_hair)
+                out, plugins, r.order, data_dir, crowds, test_npcs=args.crowd_test,
+                keep_hair=args.keep_hair, crowd_hair=r.crowd_hair)
 
-    try:
-        written, errors = write_output(
-            out_path, individual_changes, plugins, masters,
-            data_dir=data_dir, verbose=args.verbose, extend=extend)
-        skeleton = copy_skeleton(plugins, crowds, data_dir, out_dir) \
-            if crowds and args.crowd_skeleton else []
-    except CrowdError as e:
-        print(f"ERROR: {e}")
-        return 2
+    written, errors = write_output(out_path, changes, plugins, masters,
+                                   data_dir=data_dir, verbose=args.verbose, extend=extend)
+    skeleton = copy_skeleton(plugins, crowds, data_dir, out_dir) if crowds and args.crowd_skeleton else []
 
     print(f"\nOutfits given the race's own pieces: {piece_counts.get('outfits', 0)} "
           f"(skin {piece_counts.get('skin', 0)}, other {piece_counts.get('other', 0)}). "
@@ -482,23 +486,24 @@ def run(args):
         lines = write_test_batch(folder / 'fsfnpc_crowd.txt', out_path.name, test_npcs, data_dir,
                                  active_order(data_dir, args.plugins_txt))
         print(f"Test NPCs: bat fsfnpc_crowd ({folder / 'fsfnpc_crowd.txt'}): {lines[0]} ...")
+    return errors
 
-    if args.facegen:
-        from fsftools.facegen import bake_all
-        bakeable = [c for c in individual_changes if c.written]
-        t2 = time.time()
-        try:
-            baked, problems = bake_all(bakeable, appearances, plugins, data_dir, out_dir,
-                                       assets=args.assets)
-        except ValueError as e:
-            print(f"\nERROR: FaceGen bake stopped: {e}")
-            return 2
-        print(f"\nFaceGen: baked {baked} of {len(individual_changes)} NPCs in {time.time()-t2:.1f}s under {out_dir}")
-        for line in problems:
-            print(f"  WARNING: {line}")
 
-    args.refused = errors              # a count; write_output listed them (NOT WRITTEN)
-    return 1 if errors else 0
+def bake(r: Run):
+    """FaceGen for the NPCs written (--facegen)."""
+    if not r.args.facegen:
+        return
+    from fsftools.facegen import bake_all
+    bakeable = [c for c in r.changes if c.written]
+    t2 = time.time()
+    try:
+        baked, problems = bake_all(bakeable, r.appearances, r.plugins, r.data_dir, r.out_dir,
+                                   assets=r.args.assets)
+    except ValueError as e:
+        raise FurrifyError(f"FaceGen bake stopped: {e}") from e
+    print(f"\nFaceGen: baked {baked} of {len(r.changes)} NPCs in {time.time()-t2:.1f}s under {r.out_dir}")
+    for line in problems:
+        print(f"  WARNING: {line}")
 
 
 # [run] in the scheme: the flags a usual run takes. Paths are relative to the scheme. What finds

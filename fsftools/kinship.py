@@ -95,6 +95,12 @@ class Kinship:
         self.people = people
         self.copies = copy_groups(people, cfg)
         self.copy_lead = {m: lead for lead, members in self.copies.items() for m in members}
+        # Who shares whose looks: the scheme's aliases (the same NPC in different contexts: their
+        # first member) and quest copies. Families share only their race.
+        self.look_lead = dict(self.copy_lead)
+        for members in scheme.aliases.values():
+            for m in members:
+                self.look_lead[m] = members[0]
         # A race group: hand-written alias, hand-written family, surname, copies; else none.
         self.group_of: Dict[str, str] = {}
         for p in people.values():
