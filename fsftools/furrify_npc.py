@@ -9,8 +9,10 @@ from typing import Dict, List, Optional
 
 from fsftools.config import MorphRange
 from fsftools.errors import FurrifyError
+from fsftools import records
 from fsftools.probability import _stable_hash
 from fsftools.race_data import RaceAppearance
+from fsftools.records import KIND_MODULATION, KIND_SIMPLE, PART_FACE, PART_HAIR
 
 
 @dataclass
@@ -120,8 +122,7 @@ def _designed_hair(name, plugins, appearance, sex, child, problems):
     """A designed hair by EditorID: a vanilla hair goes to its copy fitted to the race's head."""
     from fsftools.hair_stage import child_edid, fitted_edid
     part = plugins.get_record_by_edid('HDPT', name) if plugins is not None else None
-    kind = part.get_subrecord('PNAM') if part is not None else None
-    if kind is None or len(kind.data) != 4 or struct.unpack('<I', bytes(kind.data))[0] != HDPT_HAIR:
+    if records.part_type(part) != PART_HAIR:
         problems.append(f"hair {name} isn't a hair head part in the load order")
         return None
     prefix = race_head_prefix(appearance, sex)
@@ -137,13 +138,13 @@ def _designed_hair(name, plugins, appearance, sex, child, problems):
 
 def _plan_colours(change, appearance, design, problems):
     """Hair and eye colour are only ever designed: an NPC otherwise keeps its own."""
-    from fsftools.race_data import KIND_MODULATION, KIND_SIMPLE, group_entries
+    from fsftools.race_data import group_entries
     avm = appearance.avm
     if design.hair_color is not None:
         keys = set()
         for hair in change.kept_hair:
             nam2 = hair.get_subrecord('NAM2')
-            group = avm.get((KIND_SIMPLE, _z_text(nam2))) if nam2 is not None else None
+            group = avm.get((KIND_SIMPLE, records.text(nam2))) if nam2 is not None else None
             if group is not None:
                 keys |= set(group_entries(group))
         if not keys:
@@ -162,21 +163,12 @@ def _plan_colours(change, appearance, design, problems):
             change.eye_color = design.eye_color
 
 
-def _z_text(sub) -> str:
-    return bytes(sub.data).rstrip(b'\0').decode('utf-8', 'replace')
-
-
-HDPT_HAIR = 3     # HDPT PNAM part type
-HDPT_FACE = 1
-
-
 def race_head_prefix(appearance, sex: str) -> Optional[str]:
     """The prefix of the race's head for this sex (FSFCanine_Female_Head -> FSFCanine), which
     names the hair fitted to it; None if the race has no face part or it isn't named that way."""
     from fsftools.hair_stage import head_prefix
     for part in appearance.base_parts.get(sex, []):
-        kind = part.get_subrecord('PNAM')
-        if kind is not None and len(kind.data) == 4 and struct.unpack('<I', bytes(kind.data))[0] == HDPT_FACE:
+        if records.part_type(part) == PART_FACE:
             try:
                 return head_prefix(part)
             except ValueError:
@@ -194,8 +186,7 @@ def npc_hair_parts(npc_rec, plugins, fitted_prefix: Optional[str] = None,
     out = []
     for s in npc_rec.get_subrecords('PNAM'):
         part = plugins.resolve_form_id(s.get_form_id(0), npc_rec.plugin)
-        kind = part.get_subrecord('PNAM') if part is not None else None
-        if kind is not None and len(kind.data) == 4 and struct.unpack('<I', bytes(kind.data))[0] == HDPT_HAIR:
+        if records.part_type(part) == PART_HAIR:
             if fitted_prefix:
                 child = (part.editor_id or '').lower().startswith('human_child_') and sex
                 name = child_edid(part.editor_id, fitted_prefix, sex) if child else \
@@ -258,7 +249,7 @@ def _plan_head_parts(change, appearance, signature, beard_rule=None, design=None
 def _plan_tints(change, appearance, signature, design=None, problems=None):
     """One entry per configured layer that passes its probability; one layer per slot is all a slot holds.
     A designed slot takes its option ('none': no layer), colour and intensity, and skips the chance."""
-    from fsftools.race_data import KIND_MODULATION, KIND_SIMPLE, group_entries
+    from fsftools.race_data import group_entries
     designed = design.tints if design is not None else {}
     slots = [layer.slot for layer in appearance.cfg.tint_layers]
     for slot in designed:
@@ -390,10 +381,6 @@ def _plan_face(change, appearance, phenotype, signature, design=None, problems=N
                 change.morph_groups[key] = scaled
 
 
-def _z(sub) -> str:
-    return bytes(sub.data).rstrip(b'\0').decode('utf-8', 'replace')
-
-
 def change_from_npc(npc, plugins) -> NpcChange:
     """The appearance an NPC's record already has, as an NpcChange: what the FaceGen bake needs to
     bake it as it stands (a chargen preset, say). Reads the race, tone, head parts, the Simple tint
@@ -409,12 +396,12 @@ def change_from_npc(npc, plugins) -> NpcChange:
         if s.signature == 'TNAM' and i + 4 < len(subs) and i > 0 and subs[i - 1].signature == 'MNAM' \
                 and [x.signature for x in subs[i + 1:i + 5]] == ['QNAM', 'VNAM', 'NNAM', 'INTV']:
             if struct.unpack('<I', subs[i - 1].data)[0] == 1:          # Simple: VNAM is a texture
-                tints.append(TintEntry(_z(s), _z(subs[i + 1]), _z(subs[i + 2]), bytes(subs[i + 3].data),
+                tints.append(TintEntry(records.text(s), records.text(subs[i + 1]), records.text(subs[i + 2]), bytes(subs[i + 3].data),
                                        struct.unpack('<I', subs[i + 4].data)[0]))
         elif s.signature == 'BMPN' and i + 1 < len(subs) and subs[i + 1].signature == 'BMPV':
-            groups[_z(s)] = struct.unpack('<f', subs[i + 1].data)[0]
+            groups[records.text(s)] = struct.unpack('<f', subs[i + 1].data)[0]
         elif s.signature == 'FMRG':
-            regions.append(_z(s))
+            regions.append(records.text(s))
     fmri = npc.get_subrecord('FMRI')
     phenotype_id = struct.unpack('<I', fmri.data)[0] if fmri is not None else None
     sex = npc_sex(npc)
@@ -426,7 +413,7 @@ def change_from_npc(npc, plugins) -> NpcChange:
         if s.signature in ('MNAM', 'FNAM'):
             section = 'FEMALE' if s.signature == 'FNAM' else 'MALE'
         elif s.signature == 'FMRI' and section == sex and i + 1 < len(rsubs) and rsubs[i + 1].signature == 'FMRU':
-            table[struct.unpack('<I', s.data)[0]] = _z(rsubs[i + 1])
+            table[struct.unpack('<I', s.data)[0]] = records.text(rsubs[i + 1])
     phenotype = table.get(phenotype_id)
     if phenotype is None and groups:
         phenotype = next(iter(groups)).rsplit('_', 1)[0]

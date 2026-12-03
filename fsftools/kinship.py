@@ -20,10 +20,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
+from fsftools import records
+from fsftools.records import PART_FACIAL_HAIR
+
 SUFFIXES = {'Jr.', 'Jr', 'Sr.', 'Sr', 'II', 'III', 'IV'}
 PARENT_WORDS = ('Mother', 'Father', 'Mom', 'Dad', 'Parent', 'Mama', 'Papa')
 FLAG_UNIQUE = 0x20          # ACBS flags
-HDPT_FACIAL_HAIR = 4
 
 
 @dataclass
@@ -180,7 +182,7 @@ class Names:
                 if text is not None:
                     return text
             return ''
-        return bytes(full.data).rstrip(b'\0').decode('utf-8', 'replace')
+        return records.text(full)
 
 
 def person(npc, plugins, names: Names, child: bool, cls: str) -> Person:
@@ -190,8 +192,7 @@ def person(npc, plugins, names: Names, child: bool, cls: str) -> Person:
     beard = None
     for s in npc.get_subrecords('PNAM'):
         part = plugins.resolve_form_id(s.get_form_id(0), npc.plugin)
-        kind = part.get_subrecord('PNAM') if part is not None else None
-        if kind is not None and len(kind.data) == 4 and struct.unpack('<I', bytes(kind.data))[0] == HDPT_FACIAL_HAIR:
+        if records.part_type(part) == PART_FACIAL_HAIR:
             beard = part.editor_id
             break
     return Person(npc.editor_id or '', names(npc), npc_sex(npc), bool(flags & FLAG_UNIQUE), child, cls, beard)

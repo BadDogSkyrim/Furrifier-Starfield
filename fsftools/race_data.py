@@ -8,29 +8,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from fsftools import records
 from fsftools.config import RaceConfig
-
-KIND_SIMPLE = 1
-KIND_COMPLEX = 2
-KIND_MODULATION = 3
-
-# HDPT PNAM part types and DATA flags (sf1 HDPT definition)
-PART_FACIAL_HAIR = 4
-FLAG_PLAYABLE = 0x01
-FLAG_MALE = 0x02
-FLAG_FEMALE = 0x04
-FLAG_EXTRA_PART = 0x08
-
-
-def _text(sr) -> str:
-    return sr.data.rstrip(b'\0').decode('utf-8', 'replace')
-
+from fsftools.records import (FLAG_EXTRA_PART, FLAG_FEMALE, FLAG_MALE, FLAG_PLAYABLE, KIND_COMPLEX,
+                              KIND_MODULATION, KIND_SIMPLE, PART_FACIAL_HAIR)
 
 def _add_avmds(index, plugin):
     for rec in plugin.get_records_by_signature('AVMD'):
         tnam, mnam = rec.get_subrecord('TNAM'), rec.get_subrecord('MNAM')
         if tnam is not None and mnam is not None and len(mnam.data) == 4:
-            index[(struct.unpack('<I', mnam.data)[0], _text(tnam))] = rec
+            index[(struct.unpack('<I', mnam.data)[0], records.text(tnam))] = rec
 
 
 def avm_index(plugins, order: List[str]) -> Dict[Tuple[int, str], object]:
@@ -78,12 +65,12 @@ def group_entries(rec) -> Dict[str, Tuple[Optional[str], bytes]]:
     entries, key = {}, None
     for sr in rec.subrecords:
         if sr.signature == 'LNAM':
-            key = _text(sr)
+            key = records.text(sr)
             entries[key] = (None, b'\0\0\0\0')
         elif key is None:
             continue
         elif sr.signature == 'VNAM':
-            entries[key] = (_text(sr), entries[key][1])
+            entries[key] = (records.text(sr), entries[key][1])
         elif sr.signature == 'NNAM':
             entries[key] = (entries[key][0], sr.data)
     return entries
@@ -91,11 +78,6 @@ def group_entries(rec) -> Dict[str, Tuple[Optional[str], bytes]]:
 
 def sex_flag(sex: str) -> int:
     return FLAG_FEMALE if sex == 'FEMALE' else FLAG_MALE
-
-
-def _part_flags(hdpt) -> int:
-    data = hdpt.get_subrecord('DATA')
-    return data.data[0] if data is not None and data.data else 0
 
 
 def _part_races(hdpt, plugins) -> set:
@@ -138,7 +120,7 @@ class RaceAppearance:
         self.facial_hair = self._load_facial_hair(plugins)
         self.beard_colors = self._load_part_colors(avm)
         self.phenotype_ids, self.regions = self._load_face_table()
-        self.morph_keys = {_text(sr) for sr in self.race.get_subrecords('MPGM')}
+        self.morph_keys = {records.text(sr) for sr in self.race.get_subrecords('MPGM')}
         self.tints = self._load_tints(avm, Path(data_dir))
         self.colors = self._load_tint_colors(avm)
         self._check_phenotypes()
@@ -156,7 +138,7 @@ class RaceAppearance:
                 self.problems.append(f"RACE HEAD {sr.data.hex()} does not resolve")
                 continue
             for sex in parts:
-                if _part_flags(hdpt) & sex_flag(sex):
+                if records.part_flags(hdpt) & sex_flag(sex):
                     parts[sex].append(hdpt)
         for sex in ('MALE', 'FEMALE'):
             for edid in self.cfg.extra_parts_for(sex):
@@ -174,10 +156,9 @@ class RaceAppearance:
         ours = {self.cfg.editorid, self.cfg.crowd_race_editorid} - {None}
         plugin = plugins.get_plugin(self.cfg.plugin)
         for hdpt in plugin.get_records_by_signature('HDPT'):
-            kind = hdpt.get_subrecord('PNAM')
-            if kind is None or struct.unpack('<I', kind.data)[0] != PART_FACIAL_HAIR:
+            if records.part_type(hdpt) != PART_FACIAL_HAIR:
                 continue
-            flags = _part_flags(hdpt)
+            flags = records.part_flags(hdpt)
             if flags & FLAG_EXTRA_PART or not flags & FLAG_PLAYABLE:
                 continue
             if not ours & _part_races(hdpt, plugins):
@@ -202,7 +183,7 @@ class RaceAppearance:
                 nam2 = hdpt.get_subrecord('NAM2')
                 if nam2 is None:
                     continue
-                group = avm.get((KIND_SIMPLE, _text(nam2)))
+                group = avm.get((KIND_SIMPLE, records.text(nam2)))
                 out[hdpt.editor_id] = sorted(group_entries(group)) if group is not None else []
         return out
 
@@ -212,9 +193,9 @@ class RaceAppearance:
         seq = list(self.race.subrecords)
         for i, sr in enumerate(seq):
             if sr.signature == 'FMRI' and i + 1 < len(seq) and seq[i + 1].signature == 'FMRU':
-                ids[_text(seq[i + 1])] = struct.unpack('<I', sr.data)[0]
-            elif sr.signature == 'MPGN' and _text(sr) not in regions:
-                regions.append(_text(sr))
+                ids[records.text(seq[i + 1])] = struct.unpack('<I', sr.data)[0]
+            elif sr.signature == 'MPGN' and records.text(sr) not in regions:
+                regions.append(records.text(sr))
         return ids, regions
 
     def _load_tints(self, avm, data_dir):
@@ -287,7 +268,7 @@ class RaceAppearance:
         for at, sex in enumerate(('MALE', 'FEMALE')):
             counts = []
             for sig in ('BSTT', 'HSTT'):
-                names = [_text(sr) for sr in self.race.get_subrecords(sig)]
+                names = [records.text(sr) for sr in self.race.get_subrecords(sig)]
                 if names:
                     name = names[min(at, len(names) - 1)]
                     group = avm.get((KIND_SIMPLE, name))
@@ -302,7 +283,7 @@ class RaceAppearance:
     def _face_tone_count(self, avm, phenotype) -> Optional[int]:
         """The tones in a phenotype's face list, or None if the race's list doesn't have it."""
         fstt = self.race.get_subrecord('FSTT')
-        top = avm.get((KIND_COMPLEX, _text(fstt))) if fstt is not None else None
+        top = avm.get((KIND_COMPLEX, records.text(fstt))) if fstt is not None else None
         child = group_entries(top).get(phenotype) if top is not None else None
         group = avm.get((KIND_SIMPLE, child[0])) if child and child[0] else None
         return len(group.get_subrecords('LNAM')) if group is not None else None

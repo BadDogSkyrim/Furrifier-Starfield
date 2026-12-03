@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 from fsfdata import BUILTIN, RACES, SCHEME, game_data  # noqa: E402
 sys.path.insert(0, str(ROOT))
-from fsftools import facegen  # noqa: E402
+from fsftools import facegen, records  # noqa: E402
 import tt  # noqa: E402
 from fsftools.plugin_loader import load_order_for_plugin, load_plugins  # noqa: E402
 
@@ -122,7 +122,7 @@ def test_a_facial_hairs_follicle_mask_is_painted_in_its_colour(world):
     (Measured on the CK's bake of the preset, 2026-11-21: painted at the mask's strength, and the
     colour's first byte is the roughness laid on with it.) Stand-in records with vanilla's White:
     which parts carry a NAM3 is FSF's to change."""
-    from fsftools.race_data import KIND_MODULATION, KIND_SIMPLE
+    from fsftools.records import KIND_MODULATION, KIND_SIMPLE
     group = _Rec('SimpleGroup_BeardFollicleMask', LNAM=b'Ruff_mask\0', VNAM=b'ruff_mask.dds\0', NNAM=b'')
     colours = _Rec('Modulation_BeardFollicleMask', LNAM=b'White\0', NNAM=bytes.fromhex('c9868c8d'))
     avm = {(KIND_SIMPLE, 'BeardFollicleMask'): group, (KIND_MODULATION, 'BeardFollicleMask'): colours}
@@ -154,7 +154,7 @@ class _Rec:
 def test_a_follicle_mask_with_no_hair_colour_paints_black():
     """An NPC with no HCOL still gets its hair's scalp mask, in black: Bethesda's bake of
     male_as_md1_scan (000FA522) is 0,0,0 under its CroppedBang cap mask (measured 2026-11-22)."""
-    from fsftools.race_data import KIND_MODULATION, KIND_SIMPLE
+    from fsftools.records import KIND_MODULATION, KIND_SIMPLE
     group = _Rec('SimpleGroup_HairFollicleMask', LNAM=b'Cap\0', VNAM=b'cap_mask.dds\0', NNAM=b'')
     colours = _Rec('Modulation_HairFollicleMask', LNAM=b'Jet\0', NNAM=bytes.fromhex('c9020203'))
     avm = {(KIND_SIMPLE, 'HairFollicleMask'): group, (KIND_MODULATION, 'HairFollicleMask'): colours}
@@ -304,7 +304,7 @@ def test_a_morph_that_does_not_fit_its_mesh_names_the_part(world, tmp_path):
 
     def tcmp(hdpt):
         mrph = world['plugins'].resolve_reference(hdpt, 'MNAM')
-        return facegen._text(mrph.get_subrecord('TCMP'))
+        return records.text(mrph.get_subrecord('TCMP'))
 
     wrong = facegen.find_asset(Path(tcmp(female)) / 'morph.dat', world['data'], None)
     here = tmp_path / tcmp(male).replace('\\', '/') / 'morph.dat'
@@ -314,7 +314,7 @@ def test_a_morph_that_does_not_fit_its_mesh_names_the_part(world, tmp_path):
         facegen.load_part_source(world['data'], male, world['plugins'], first=tmp_path)
     message = str(e.value)
     assert 'FSFCanine_Male_Head' in message and tcmp(male) in message, message
-    assert facegen._text(male.get_subrecord('MODL')) in message, message
+    assert records.text(male.get_subrecord('MODL')) in message, message
 
 def run_cli(out_dir, *only):
     plugin = out_dir / 'mod' / 'test.esm'          # the FaceGen goes beside it

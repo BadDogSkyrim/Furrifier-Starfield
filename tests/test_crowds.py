@@ -276,7 +276,7 @@ def test_a_beard_colour_group_no_plugin_defines_is_an_error():
     named FSFWolf_Crowd_Beard_Colors, which nothing defined, and the game crashed drawing a bearded
     wolf crowd head: before chargen, and in New Atlantis (Bad Dog, 2026-11-30)."""
     from types import SimpleNamespace
-    from fsftools.race_data import KIND_COMPLEX, KIND_SIMPLE
+    from fsftools.records import KIND_COMPLEX, KIND_SIMPLE
     plan = SimpleNamespace(races={'FoxR': SimpleNamespace(beard_colors='Fox_Beards'),
                                   'WolfR': SimpleNamespace(beard_colors='Wolf_Beards'),
                                   'BareR': SimpleNamespace(beard_colors=None)})

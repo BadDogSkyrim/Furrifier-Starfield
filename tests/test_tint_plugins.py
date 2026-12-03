@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from fsftools.race_data import (
-    KIND_SIMPLE,
+from fsftools.records import KIND_SIMPLE  # noqa: E402
+from fsftools.race_data import (  # noqa: E402
     avm_index,
     race_avm,
     tint_plugin_path,

@@ -26,7 +26,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from fsftools import hair_fit
+from fsftools import hair_fit, records
 from fsftools.hair_stage import (FITTER_VERSION, SOURCE_RACE, Assets, _digest, load_head, race_heads, wants)
 
 CROWD_FIT_VERSION = 2             # bump when a change to the crowd fit should refit every nif
@@ -38,7 +38,7 @@ MANIFEST = Path('FSFTools') / 'hair_fit' / 'crowd.json'
 
 
 def _text(sr) -> str:
-    return bytes(sr.data).rstrip(b'\0').decode('cp1252') if sr is not None else ''
+    return records.text(sr) or ''
 
 
 def _entries(plugins, lvli) -> List:

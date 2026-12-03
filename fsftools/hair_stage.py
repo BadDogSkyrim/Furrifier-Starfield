@@ -35,12 +35,11 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from fsftools import hair_fit
-from fsftools.facegen import _load_morphs, _text, find_asset
-from fsftools.race_data import FLAG_EXTRA_PART, FLAG_PLAYABLE, sex_flag
+from fsftools import hair_fit, records
+from fsftools.facegen import _load_morphs, find_asset
+from fsftools.race_data import sex_flag
+from fsftools.records import FLAG_EXTRA_PART, FLAG_PLAYABLE, PART_FACE, PART_HAIR
 
-PART_FACE = 1
-PART_HAIR = 3
 HIDE_EAR = 'HideEar'
 SEXES = ('MALE', 'FEMALE')
 FIRST_ID = 0x800
@@ -58,25 +57,15 @@ KNOWN_SUBS = {'EDID', 'FULL', 'MODL', 'FLLD', 'DATA', 'PNAM', 'NAM2', 'NAM3', 'R
 REFERENCE_SUBS = ('TNAM', 'HNAM')
 
 
-def _pnam(hdpt) -> Optional[int]:
-    sr = hdpt.get_subrecord('PNAM')
-    return struct.unpack('<I', sr.data[:4])[0] if sr is not None else None
-
-
-def _flags(hdpt) -> int:
-    sr = hdpt.get_subrecord('DATA')
-    return sr.data[0] if sr is not None and sr.data else 0
-
-
 def race_heads(plugins, race) -> Dict[str, object]:
     """The race's face HDPT for each sex, from its HEAD list."""
     out = {}
     for sr in race.get_subrecords('HEAD'):
         h = plugins.resolve_form_id(sr.get_form_id(0), race.plugin)
-        if h is None or _pnam(h) != PART_FACE:
+        if h is None or records.part_type(h) != PART_FACE:
             continue
         for sex in SEXES:
-            if _flags(h) & sex_flag(sex):
+            if records.part_flags(h) & sex_flag(sex):
                 out.setdefault(sex, h)
     return out
 
@@ -93,9 +82,9 @@ def source_hairs(plugins, race, sex: str) -> List:
     out = []
     want = int(race.form_id.value)
     for h in winning_records(plugins, 'HDPT'):
-        if _pnam(h) != PART_HAIR:
+        if records.part_type(h) != PART_HAIR:
             continue
-        f = _flags(h)
+        f = records.part_flags(h)
         if not f & FLAG_PLAYABLE or f & FLAG_EXTRA_PART or not f & sex_flag(sex):
             continue
         if h.get_subrecord('MODL') is None:
@@ -115,7 +104,7 @@ def child_hairs(plugins, race) -> List:
     out = []
     want = int(race.form_id.value)
     for h in winning_records(plugins, 'HDPT'):
-        if _pnam(h) != PART_HAIR or _flags(h) & FLAG_EXTRA_PART or h.get_subrecord('MODL') is None:
+        if records.part_type(h) != PART_HAIR or records.part_flags(h) & FLAG_EXTRA_PART or h.get_subrecord('MODL') is None:
             continue
         flst = plugins.resolve_reference(h, 'RNAM')
         if flst is not None and want in _race_ids(plugins, flst):
@@ -132,7 +121,7 @@ def section_heads(plugins, race) -> Dict[str, object]:
             sex = 'MALE' if sr.signature == 'MNAM' else 'FEMALE'
         elif sr.signature == 'HEAD' and sex is not None:
             h = plugins.resolve_form_id(sr.get_form_id(0), race.plugin)
-            if h is not None and _pnam(h) == PART_FACE:
+            if h is not None and records.part_type(h) == PART_FACE:
                 out.setdefault(sex, h)
     return out
 
@@ -162,7 +151,7 @@ def fitted_edid(source_edid: str, prefix: str) -> str:
 
 def head_folder(head) -> str:
     """The folder under Meshes\\Actors the head lives in: Actors\\fsfcanine\\... -> fsfcanine."""
-    parts = Path(_text(head.get_subrecord('MODL')).replace('\\', '/')).parts
+    parts = Path(records.text(head.get_subrecord('MODL')).replace('\\', '/')).parts
     if len(parts) < 2 or parts[0].lower() != 'actors':
         raise ValueError(f'{head.editor_id}: model {parts} is not under Actors')
     return parts[1]
@@ -233,7 +222,7 @@ def morph_paths(plugins, assets: Assets, hdpt) -> Dict[str, Path]:
     for kind, sig in MORPH_SUBS.items():
         sr = mrph.get_subrecord(sig) if mrph is not None else None
         if sr is not None:
-            path = assets.find(Path(_text(sr)) / 'morph.dat')
+            path = assets.find(Path(records.text(sr)) / 'morph.dat')
             if path.exists():
                 out[kind] = path
     return out
@@ -247,7 +236,7 @@ def load_part_keys(plugins, assets: Assets, hdpt, num_verts: int):
         sr = mrph.get_subrecord(sig) if mrph is not None else None
         if sr is None:
             continue
-        dirs[kind] = _text(sr)
+        dirs[kind] = records.text(sr)
         path = assets.find(Path(dirs[kind]) / 'morph.dat')
         if path.exists():
             keys[kind] = hair_fit.load_keys(path, num_verts)
@@ -256,9 +245,9 @@ def load_part_keys(plugins, assets: Assets, hdpt, num_verts: int):
 
 def part_files(plugins, assets: Assets, hdpt) -> List[Path]:
     """Every file a part is made of: nif, companion, their meshes, morphs. For digests."""
-    nif = assets.find(Path('Meshes') / _text(hdpt.get_subrecord('MODL')))
+    nif = assets.find(Path('Meshes') / records.text(hdpt.get_subrecord('MODL')))
     files = [nif]
-    companion = assets.companion(_text(hdpt.get_subrecord('MODL')))
+    companion = assets.companion(records.text(hdpt.get_subrecord('MODL')))
     if companion is not None:
         files.append(companion)
     files += [assets.mesh(hair_fit.nif_mesh_name(f.read_bytes())) for f in list(files)]
@@ -281,7 +270,7 @@ def _digest(*parts) -> str:
 def load_head(plugins, assets: Assets, hdpt, log=print, kinds=tuple(MORPH_SUBS)) -> HeadShape:
     """A head in C_Head space with its HideEar performance key applied, and its morphs. `kinds`:
     the morphs it must have (a child's head has performance morphs only)."""
-    shape = assets.shape(_text(hdpt.get_subrecord('MODL')))
+    shape = assets.shape(records.text(hdpt.get_subrecord('MODL')))
     keys, dirs, _ = load_part_keys(plugins, assets, hdpt, len(shape.positions))
     missing = [k for k in kinds if k not in dirs]
     if missing:
@@ -320,7 +309,7 @@ def plan_hair(plugins, hdpt, target: HeadShape, prefix: str, folder: str, sex: s
               child: bool = False) -> Fitted:
     """What a fitted hair is called and where its files go; no fitting yet. A child's hair goes
     under Hair\\Child and gets performance morphs only (a child race has no chargen)."""
-    model = _text(hdpt.get_subrecord('MODL'))
+    model = records.text(hdpt.get_subrecord('MODL'))
     name = Path(model.replace('\\', '/')).name
     hair = Path('Actors') / folder / 'Hair' / ('Child' if child else '') / sex.capitalize() / name
     edid = child_edid(hdpt.editor_id, prefix, sex) if child else fitted_edid(hdpt.editor_id, prefix)
@@ -342,7 +331,7 @@ def fit_hair(plugins, assets: Assets, f: Fitted, source: HeadShape, target: Head
     """Fill in the fitted hair's files, and its extra parts': nif, companion, their meshes and the
     morphs. The hair and its extra parts are fitted as one, so a tie on a ponytail moves with it."""
     members = [f] + f.extras
-    shapes = [assets.shape(_text(m.source.get_subrecord('MODL'))) for m in members]
+    shapes = [assets.shape(records.text(m.source.get_subrecord('MODL'))) for m in members]
     parts = [s.to_bone(s.positions) for s in shapes]
     starts = np.cumsum([0] + [len(p) for p in parts])
     fit = hair_fit.fit_offsets(source.head, target.head, np.concatenate(parts),
@@ -362,7 +351,7 @@ def _fit_part(plugins, assets: Assets, f: Fitted, shape, part, offsets, source: 
     """One part's files, moved by its offsets (bone space), and its morphs. Returns a note on them."""
     rel = Path(f.model.replace('\\', '/'))
     pieces = [(shape, rel)]
-    companion = assets.companion(_text(f.source.get_subrecord('MODL')))
+    companion = assets.companion(records.text(f.source.get_subrecord('MODL')))
     if companion is not None:
         other = hair_fit.load_shape(companion, assets.mesh, like=shape)
         if len(other.positions) != len(shape.positions) or \
@@ -416,7 +405,7 @@ def skip_reason(plugins, assets: Assets, hdpt, extra: bool = False) -> Optional[
             return f'extra part {part.editor_id}: {why}'
     if hdpt.get_subrecord('MODL') is None:
         return 'no model'
-    nif = assets.find(Path('Meshes') / _text(hdpt.get_subrecord('MODL')))
+    nif = assets.find(Path('Meshes') / records.text(hdpt.get_subrecord('MODL')))
     if not nif.exists():
         return f'{nif.name} not found' + (' in Data or the unpacked assets' if assets.assets else
                                           ' (give --assets for parts in BA2s)')
@@ -424,10 +413,6 @@ def skip_reason(plugins, assets: Assets, hdpt, extra: bool = False) -> Optional[
 
 
 # ----- records -----------------------------------------------------------------------------------
-
-def _z(s: str) -> bytes:
-    return s.encode('cp1252') + b'\0'
-
 
 def race_list_edid(prefix: str, races, all_races, child: bool = False) -> str:
     """The race list's EditorID: one per head for every race on it, else named for its races.
@@ -488,7 +473,7 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
             next_id += 1
             pending.append(rec)
             existing[(sig, edid)] = rec
-        rec.subrecords[:] = [SubRecord('EDID', _z(edid))] + subs
+        rec.subrecords[:] = [SubRecord('EDID', records.zstr(edid))] + subs
         return rec
 
     used = set()
@@ -499,7 +484,7 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
         extras = [write_hdpt(e, race_list) for e in f.extras]
         k = iter(range(len(extras)))
         morph = put('MRPH', f'MORPH_{f.edid}',
-                    [SubRecord(sig, _z(f.morphs[kind])) for kind, sig in (('performance', 'TMPP'),
+                    [SubRecord(sig, records.zstr(f.morphs[kind])) for kind, sig in (('performance', 'TMPP'),
                                                                          ('chargen', 'TCMP'))
                      if kind in f.morphs] + [SubRecord('MOBC', f.mobc)])
         used.update({('MRPH', f'MORPH_{f.edid}'), ('HDPT', f.edid)})
@@ -513,11 +498,11 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
             if sig == 'FULL':
                 if localized and len(sr.data) == 4:      # a string ID: our plugin isn't localized
                     text = strings_for(source.plugin).get(struct.unpack('<I', sr.data)[0])
-                    subs.append(SubRecord('FULL', _z(text or f.edid)))
+                    subs.append(SubRecord('FULL', records.zstr(text or f.edid)))
                 else:
                     subs.append(SubRecord('FULL', bytes(sr.data)))
             elif sig == 'MODL':
-                subs.append(SubRecord('MODL', _z(f.model)))
+                subs.append(SubRecord('MODL', records.zstr(f.model)))
             elif sig == 'RNAM':
                 sub = SubRecord('RNAM', b'\0' * 4)
                 refs.append((sub, race_list))
@@ -559,7 +544,7 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
                 out.remove_record(rec)
             continue
         remapper._index(winner)                            # so our override loads after it
-        subs = [SubRecord('EDID', _z(f'HeadPartsChargenOptions{sex.capitalize()}'))]
+        subs = [SubRecord('EDID', records.zstr(f'HeadPartsChargenOptions{sex.capitalize()}'))]
         for raw, plugin in entries:
             subs.append(SubRecord('LNAM', struct.pack('<I', remapper.remap(raw, plugin))))
         for h in hairs:

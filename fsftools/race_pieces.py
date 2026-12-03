@@ -22,6 +22,7 @@ The outfit overrides start from each outfit's winning record, so other mods' cha
 import struct
 from pathlib import Path
 
+from fsftools import records
 from fsftools.formid_remap import Remapper, remap_record
 from fsftools.plugin_loader import winning_records
 
@@ -39,10 +40,6 @@ def _rec_key(rec):
     return _key(int(rec.form_id.value), rec.plugin)
 
 
-def _u32(sub) -> int:
-    return struct.unpack('<I', bytes(sub.data))[0]
-
-
 def race_skins(plugins, order):
     """The races' own skins (their WNAM): a race's skin isn't an outfit, so it's left alone. The
     furry race's own body and hands do count as copies (FSFCanine_AA_Naked_Body for AA_Naked_Body),
@@ -50,15 +47,15 @@ def race_skins(plugins, order):
     armos = set()
     for race in winning_records(plugins, 'RACE', order):
         wnam = race.get_subrecord('WNAM')
-        if wnam is None or len(wnam.data) != 4 or not _u32(wnam):
+        if wnam is None or len(wnam.data) != 4 or not records.read_u32(wnam):
             continue
-        armos.add(_key(_u32(wnam), race.plugin))
+        armos.add(_key(records.read_u32(wnam), race.plugin))
     return armos
 
 
 def _races_of(arma) -> set:
     """The races an ARMA names: its race and its additional races."""
-    return {_key(_u32(s), arma.plugin) for s in arma.subrecords
+    return {_key(records.read_u32(s), arma.plugin) for s in arma.subrecords
             if s.signature in ('RNAM', 'MODL') and len(s.data) == 4}
 
 
@@ -124,7 +121,7 @@ def _with_copies(armo, source, copies, masters, remapper, given=None):
         i += 1
         if s.signature != 'MODL' or len(s.data) != 4:
             continue
-        hit = copies.get(_key(_u32(s), source))
+        hit = copies.get(_key(records.read_u32(s), source))
         if hit is None:
             continue
         indx = out[-2] if len(out) >= 2 and out[-2].signature == 'INDX' else None
@@ -133,7 +130,7 @@ def _with_copies(armo, source, copies, masters, remapper, given=None):
         following = set()
         j = i
         while j + 1 < len(subs) and subs[j].signature == 'INDX' and subs[j + 1].signature == 'MODL':
-            following.add(_key(_u32(subs[j + 1]), source))
+            following.add(_key(records.read_u32(subs[j + 1]), source))
             j += 2
         for copy in hit[1]:
             if _rec_key(copy) in following:
@@ -215,7 +212,7 @@ def add_race_pieces(out, plugins, order, masters: list[str], data_dir, races: li
             continue
         for s in armo.get_subrecords('MODL'):
             if len(s.data) == 4:
-                used_without_copy.setdefault(_key(_u32(s), source), armo.editor_id)
+                used_without_copy.setdefault(_key(records.read_u32(s), source), armo.editor_id)
         if new_subs is None:
             continue
         before = len(masters)
@@ -244,13 +241,13 @@ def add_race_pieces(out, plugins, order, masters: list[str], data_dir, races: li
     for edid in races:
         rnam = plugins.get_record_by_edid('RACE', edid).get_subrecord('RNAM')
         if rnam is not None and len(rnam.data) == 4:
-            armor_races.add(_key(_u32(rnam), plugins.get_record_by_edid('RACE', edid).plugin))
+            armor_races.add(_key(records.read_u32(rnam), plugins.get_record_by_edid('RACE', edid).plugin))
     armas = {_rec_key(a): a for a in winning_records(plugins, 'ARMA', order) if _is_skin(a)}
     for key, outfit in used_without_copy.items():
         a = armas.get(key)
         if a is None or key in copies or key in copy_keys:
             continue
-        piece_races = {_key(_u32(s), a.plugin) for s in a.subrecords
+        piece_races = {_key(records.read_u32(s), a.plugin) for s in a.subrecords
                        if s.signature in ('RNAM', 'MODL') and len(s.data) == 4}
         if piece_races & armor_races:
             notes.append(f"{a.editor_id} (in {outfit}) is a skin piece with no copy for "

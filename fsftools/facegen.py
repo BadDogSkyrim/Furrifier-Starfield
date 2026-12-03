@@ -34,10 +34,10 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from fsftools import safe_write
+from fsftools import records, safe_write
 from fsftools.errors import FurrifyError
+from fsftools.records import KIND_COMPLEX, KIND_MODULATION, KIND_SIMPLE, PART_FACIAL_HAIR, PART_HAIR
 
-KIND_SIMPLE, KIND_COMPLEX = 1, 2
 FLT_MAX = b'\xff\xff\x7f\x7f'
 MIPS = 5                   # the CK writes 5 of a 1024 face's 11 levels
 # INTV at which a tint layer is laid on as its texture paints it. Measured on the CK's bake of the
@@ -53,10 +53,6 @@ def layer_strength(intensity: int) -> float:
     return min(1.0, intensity / FULL_INTENSITY) if intensity <= 64 else intensity / 64
 # The face maps' folder (under Textures) for a race without FCTP: HumanRace has none.
 DEFAULT_FCTP = r'actors\human\faces\chargen'
-
-
-def _text(sr) -> str:
-    return sr.data.rstrip(b'\0').decode('utf-8', 'replace')
 
 
 # ----- nif reading -----------------------------------------------------------------------------
@@ -212,7 +208,7 @@ def load_part_source(data_dir: Path, hdpt, plugins, assets: Optional[Path] = Non
     a BA2, so it's read from the unpacked assets; a fitted hair may be in the run's output (`first`),
     not yet deployed. Missing from all raises."""
     data_dir = Path(data_dir)
-    modl = _text(hdpt.get_subrecord('MODL'))
+    modl = records.text(hdpt.get_subrecord('MODL'))
     nif = read_nif(find_asset(Path('Meshes') / modl, data_dir, assets, first).read_bytes())
     found = [i for i, (t, _) in enumerate(nif.blocks) if t == 'BSGeometry']
     if len(found) != 1:
@@ -236,12 +232,12 @@ def load_part_source(data_dir: Path, hdpt, plugins, assets: Optional[Path] = Non
     if mnam is not None:
         mrph = plugins.resolve_reference(hdpt, 'MNAM')
         tcmp = mrph.get_subrecord('TCMP') if mrph is not None else None
-        path = find_asset(Path(_text(tcmp)) / 'morph.dat', data_dir, assets, first) if tcmp is not None else None
+        path = find_asset(Path(records.text(tcmp)) / 'morph.dat', data_dir, assets, first) if tcmp is not None else None
         if path is not None and path.exists():
             from pyn.sf_morph import MorphFile
             morph_verts = MorphFile.from_file(str(path)).num_vertices
             if morph_verts != num_verts:
-                raise ValueError(f"{hdpt.editor_id}: its chargen morph {_text(tcmp)}\\morph.dat has {morph_verts} "
+                raise ValueError(f"{hdpt.editor_id}: its chargen morph {records.text(tcmp)}\\morph.dat has {morph_verts} "
                                  f"vertices, but its nif {modl} (mesh {mesh_name}) has {num_verts}. The morph was "
                                  f"made for another mesh: export the part and its morphs together.")
             source.morphs = _load_morphs(path)
@@ -437,7 +433,7 @@ def composite_face(data_dir, base, layers: List[Tuple[str, bytes, int]], cache: 
 
 
 # Head parts that paint the face through their NAM3: part type (HDPT PNAM) -> (mask group, colour sub).
-FOLLICLE_GROUPS = {4: ('BeardFollicleMask', 'FHCL'), 3: ('HairFollicleMask', 'HCOL')}
+FOLLICLE_GROUPS = {PART_FACIAL_HAIR: ('BeardFollicleMask', 'FHCL'), PART_HAIR: ('HairFollicleMask', 'HCOL')}
 
 
 def mask_painting_parts(parts, kept_hair) -> List:
@@ -453,13 +449,13 @@ def follicle_layers(parts, npc, avm) -> List[Tuple[str, bytes]]:
     exactly; a key with no entry paints nothing, as in the CK. The colour is the NPC's hair colour
     sub (FHCL for facial hair, HCOL for hair) looked up in the Modulation group of the same name.
     """
-    from fsftools.race_data import KIND_MODULATION, KIND_SIMPLE, group_entries
+    from fsftools.race_data import group_entries
     out = []
     for hdpt in parts:
         nam3, pnam = hdpt.get_subrecord('NAM3'), hdpt.get_subrecord('PNAM')
         if nam3 is None or pnam is None:
             continue
-        group = FOLLICLE_GROUPS.get(struct.unpack('<I', pnam.data[:4])[0])
+        group = FOLLICLE_GROUPS.get(records.part_type(hdpt))
         if group is None:
             continue
         name, colour_sig = group
@@ -468,13 +464,13 @@ def follicle_layers(parts, npc, avm) -> List[Tuple[str, bytes]]:
             rec = avm.get((KIND_SIMPLE, edid))
             if rec is not None:
                 masks.update(group_entries(rec))
-        texture = masks.get(_text(nam3), (None, b''))[0]
+        texture = masks.get(records.text(nam3), (None, b''))[0]
         if not texture:
             continue
         # No colour (no HCOL, or a name the group lacks) paints black, as a mask with NNAM 0 does.
         colour_sub = npc.get_subrecord(colour_sig)
         modulation = avm.get((KIND_MODULATION, name))
-        colour = group_entries(modulation).get(_text(colour_sub)) \
+        colour = group_entries(modulation).get(records.text(colour_sub)) \
             if colour_sub is not None and modulation is not None else None
         out.append((texture, bytes(colour[1]) if colour is not None else b'\0\0\0\0'))
     return out
@@ -671,7 +667,7 @@ def _link_or_write(cache: Dict[str, Path], dest: Path, write):
 
 def _face_tones(race, avm) -> Dict[str, List[str]]:
     """{phenotype: texture per skin tone} through the race's FSTT complex group."""
-    fstt = next((_text(s) for s in race.subrecords if s.signature == 'FSTT'), None)
+    fstt = next((records.text(s) for s in race.subrecords if s.signature == 'FSTT'), None)
     group = avm.get((KIND_COMPLEX, fstt))
     out = {}
     if group is None:
@@ -679,9 +675,9 @@ def _face_tones(race, avm) -> Dict[str, List[str]]:
     pairs, key = [], None
     for s in group.subrecords:
         if s.signature == 'LNAM':
-            key = _text(s)
+            key = records.text(s)
         elif s.signature == 'VNAM' and key:
-            pairs.append((key, _text(s)))
+            pairs.append((key, records.text(s)))
             key = None
     for phenotype, target in pairs:
         simple = avm.get((KIND_SIMPLE, target.split('_', 1)[-1]))
@@ -692,7 +688,7 @@ def _face_tones(race, avm) -> Dict[str, List[str]]:
             if s.signature == 'LNAM':
                 current = True
             elif s.signature == 'VNAM' and current:
-                textures.append(_text(s))
+                textures.append(records.text(s))
                 current = False
         out[phenotype] = textures
     return out
@@ -749,7 +745,7 @@ def bake_all(changes, appearances, plugins, data_dir, out_dir, log=print,
             appearance = appearances.get(change.new_race_edid) or by_child[change.new_race_edid]
             race = appearance.race
             if appearance.cfg.editorid not in tones_by_race:
-                fstt = next((_text(s) for s in race.subrecords if s.signature == 'FSTT'), None)
+                fstt = next((records.text(s) for s in race.subrecords if s.signature == 'FSTT'), None)
                 tones_by_race[appearance.cfg.editorid] = (_face_tones(race, appearance.avm), fstt)
             tones, fstt = tones_by_race[appearance.cfg.editorid]
             who = change.npc_editorid
@@ -801,7 +797,7 @@ def bake_all(changes, appearances, plugins, data_dir, out_dir, log=print,
             tex.mkdir(parents=True, exist_ok=True)
             maps = face_maps.get(appearance.cfg.editorid)
             if maps is None:
-                fctp = next((_text(s) for s in race.subrecords if s.signature == 'FCTP'), DEFAULT_FCTP)
+                fctp = next((records.text(s) for s in race.subrecords if s.signature == 'FCTP'), DEFAULT_FCTP)
                 maps = face_maps[appearance.cfg.editorid] = FaceMaps(data_dir, fctp, appearance.regions, work)
             region = maps.region_weights(phenotype, default, change.morph_groups)
             bases = {}

@@ -44,6 +44,7 @@ from esplib.record import SubRecord, _make_flags
 from esplib.utils import FormID
 
 from fsftools.errors import FurrifyError
+from fsftools.records import KIND_SIMPLE, u32, zstr
 from fsftools.plugin_loader import winning_records
 
 CROWD_RACE = 'HumanCrowdRace'
@@ -70,14 +71,6 @@ class CrowdError(FurrifyError):
     pass
 
 
-def z(s: str) -> bytes:
-    return s.encode('cp1252') + b'\0'
-
-
-def u32(v: int) -> bytes:
-    return struct.pack('<I', v)
-
-
 def set_sex_models(arma, nifs) -> None:
     """Each sex's model (MOD2 male, MOD3 female) from `nifs`, {sex: nif}. A sex with no nif gets
     NO_MODEL, a nif with nothing to draw. With no MOD3, or an empty one, the game falls back to the
@@ -87,7 +80,7 @@ def set_sex_models(arma, nifs) -> None:
         subs = arma.get_subrecords(sig)
         if len(subs) != 1:
             raise CrowdError(f"{arma.editor_id}: {len(subs)} {sig}, expected 1")
-        subs[0].data = z(nifs.get(sex) or NO_MODEL)
+        subs[0].data = zstr(nifs.get(sex) or NO_MODEL)
 
 
 def check_beard_models(plan, data_dir) -> None:
@@ -320,7 +313,6 @@ def check_beard_colors(plan, avm) -> None:
     one is ever active). The game crashes drawing a ruff whose group isn't there: the wolf crowd's
     FSFWolf_Crowd_Beard_Colors, defined nowhere, crashed it before chargen and in New Atlantis
     (2026-11-30)."""
-    from fsftools.race_data import KIND_SIMPLE
     missing = [(race, rp.beard_colors) for race, rp in sorted(plan.races.items())
                if rp.beard_colors and (KIND_SIMPLE, rp.beard_colors) not in avm]
     if missing:
@@ -387,9 +379,9 @@ class CrowdBuilder:
         """A new record from a source record. A vanilla FULL is a string-table ID, meaningless here."""
         rec = source.copy()
         rec.form_id = FormID(0)      # add_record assigns a fresh local one
-        rec.get_subrecord('EDID').data = z(new_edid)
+        rec.get_subrecord('EDID').data = zstr(new_edid)
         for sr in rec.get_subrecords('FULL') + rec.get_subrecords('SHRT'):
-            sr.data = z(name or new_edid)
+            sr.data = zstr(name or new_edid)
         self.out.add_record(rec)
         return rec
 
@@ -503,8 +495,8 @@ class CrowdBuilder:
         self._check_morph(plugin, male, 'male', variant_nifs(pair.male)[body], pair.male['head'])
         self._check_morph(plugin, female, 'female', variant_nifs(pair.female)[body], pair.female['head'])
         arma = self._new_copy(male, 'FSF_AA_' + edid)
-        self._set(arma, 'MOD2', z(variant_nifs(pair.male)[body]))
-        self._set(arma, 'MOD3', z(variant_nifs(pair.female)[body]))
+        self._set(arma, 'MOD2', zstr(variant_nifs(pair.male)[body]))
+        self._set(arma, 'MOD3', zstr(variant_nifs(pair.female)[body]))
         link = female.get_subrecord('NAM6')
         if link is not None:
             self._set(arma, 'NAM6', bytes(link.data))
@@ -526,7 +518,7 @@ class CrowdBuilder:
             raise CrowdError(f"tail addon {addon} isn't in {plugin.file_path.name}")
         tail = self._new_copy(source, f'FSF_AA_CrowdTail_{race_edid}_m{tones[0]}f{tones[1]}')
         for sex, nif in by_sex.items():
-            self._set(tail, MODEL[sex], z(nif))
+            self._set(tail, MODEL[sex], zstr(nif))
         self._on_crowd_race(tail)
         tail.flags = _make_flags('ARMA', int(tail.flags) & ~(ARMA_IS_SKIN | ARMA_IS_SKIN_HANDS))
         self._count('ARMA')
@@ -546,7 +538,7 @@ class CrowdBuilder:
         self._set(arma, 'BO64', struct.pack('<Q', BEARD_SLOT_BIT))
         if arma.get_subrecord('MNAM').get_uint32() != 1:
             raise CrowdError('AA_CrowdHair_Business_NOTPLAYABLE is no longer a Simple AVM addon')
-        self._set(arma, 'TNAM', z(colors))
+        self._set(arma, 'TNAM', zstr(colors))
         set_sex_models(arma, nifs)
         morphs = []
         for sex, sig in MODEL.items():
@@ -749,7 +741,7 @@ class CrowdBuilder:
                     self.notes.append(f"{addon.editor_id}: {model.get_string()} wasn't fitted to {head}; "
                                       f"it stays as it is")
                     continue
-                self._set(copy, sig, z(fitted))
+                self._set(copy, sig, zstr(fitted))
             self._count('ARMA')
             self.fitted[key] = copy
         return self.fitted[key]

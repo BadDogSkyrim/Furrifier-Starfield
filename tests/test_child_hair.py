@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fsftools.hair_stage import CHARGEN_LISTS, child_edid, race_list_edid  # noqa: E402
-from fsftools.race_data import FLAG_EXTRA_PART, FLAG_FEMALE, FLAG_MALE  # noqa: E402
+from fsftools.records import FLAG_EXTRA_PART, FLAG_FEMALE, FLAG_MALE  # noqa: E402
 from tests import tt  # noqa: E402
 from tests.fsfdata import BUILTIN, RACES, SCHEME, child_view, game_data, with_kinds  # noqa: E402
 

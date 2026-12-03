@@ -30,8 +30,8 @@ from typing import Dict, List
 from esplib import Plugin, SubRecord
 from esplib.utils import FormID
 
-from fsftools import formids
-from fsftools.race_copy import _ARMA_AFTER_MODL, _FLST_AFTER_LNAM, _add_race, _set_string, _u32
+from fsftools import formids, records
+from fsftools.race_copy import _ARMA_AFTER_MODL, _FLST_AFTER_LNAM, _add_race, _set_string
 
 VANILLA = 'Starfield.esm'
 HUMAN_RACE = 'HumanRace'
@@ -90,7 +90,7 @@ def _props(rec) -> Dict[int, bytes]:
     """PRPS as {actor value: entry}: 12-byte entries keyed by their first u32."""
     sub = rec.get_subrecord('PRPS')
     d = bytes(sub.data) if sub else b''
-    return {_u32(d[i:i + 4]): d[i:i + 12] for i in range(0, len(d), 12)}
+    return {records.unpack_u32(d[i:i + 4]): d[i:i + 12] for i in range(0, len(d), 12)}
 
 
 def _list_diff(ours: List[int], human: List[int], child: List[int]) -> List[int]:
@@ -134,8 +134,8 @@ def _behaviour(rec, human, child, notes: List[str]):
                     _u32s(_subs(human, 'KWDA')[0]), _u32s(_subs(child, 'KWDA')[0]))
     rec.get_subrecord('KWDA').data = struct.pack(f'<{len(kw)}I', *kw)
     rec.get_subrecord('KSIZ').data = struct.pack('<I', len(kw))
-    spells = _list_diff([_u32(s) for s in _subs(rec, 'SPLO')],
-                        [_u32(s) for s in _subs(human, 'SPLO')], [_u32(s) for s in _subs(child, 'SPLO')])
+    spells = _list_diff([records.unpack_u32(s) for s in _subs(rec, 'SPLO')],
+                        [records.unpack_u32(s) for s in _subs(human, 'SPLO')], [records.unpack_u32(s) for s in _subs(child, 'SPLO')])
     _replace_run(rec, {'SPLO'}, [SubRecord('SPLO', struct.pack('<I', v)) for v in spells], before='WNAM')
     # Properties: by actor value. ChildRace changes some values and drops some entries.
     ours, h, c = _props(rec), _props(human), _props(child)
@@ -269,7 +269,7 @@ class _Builder:
         """The shared child skin: vanilla's body piece, the adult skins' other pieces."""
         adult_skins = []
         for a in adults:
-            skin = self.by_fid.get(_u32(bytes(a.get_subrecord('WNAM').data)))
+            skin = self.by_fid.get(records.unpack_u32(bytes(a.get_subrecord('WNAM').data)))
             if skin is None or skin.signature != 'ARMO':
                 raise ChildRaceError(f"{a.editor_id}'s skin (WNAM) isn't an armor in {formids.file_name(self.main)}")
             adult_skins.append(skin)
@@ -277,11 +277,11 @@ class _Builder:
         body = _slots(self.van.skin)
         pieces = []
         for indx, modl in _addons(self.van.skin):
-            if _slots(self.van.record(_u32(modl))) & body:
-                pieces.append((indx, struct.pack('<I', self.van.ref(_u32(modl)))))
+            if _slots(self.van.record(records.unpack_u32(modl))) & body:
+                pieces.append((indx, struct.pack('<I', self.van.ref(records.unpack_u32(modl)))))
         for skin in adult_skins:
             for indx, modl in _addons(skin):
-                arma = self.by_fid.get(_u32(modl))
+                arma = self.by_fid.get(records.unpack_u32(modl))
                 if arma is not None and not _slots(arma) & body and modl not in [m for _, m in pieces]:
                     pieces.append((indx, modl))
         subs = rec.subrecords
@@ -309,20 +309,20 @@ class _Builder:
         # A skin piece fits every child whose adult skin holds it.
         for name, members in skins.items():
             for s in members:
-                adult_skin = self.by_fid[_u32(bytes(adults[s.adult].get_subrecord('WNAM').data))]
+                adult_skin = self.by_fid[records.unpack_u32(bytes(adults[s.adult].get_subrecord('WNAM').data))]
                 held = {m for _, m in _addons(adult_skin)}
                 for _, modl in _addons(skin_recs[name]):
-                    arma = self.by_fid.get(_u32(modl))
+                    arma = self.by_fid.get(records.unpack_u32(modl))
                     if arma is not None and modl in held:
                         add(arma, 'MODL', self.fid(children[s.adult]), _ARMA_AFTER_MODL)
         for rec in list(self.main):
             if rec.signature == 'ARMA':
-                named = {_u32(bytes(s.data)) for s in rec.subrecords if s.signature in ('RNAM', 'MODL')}
+                named = {records.unpack_u32(bytes(s.data)) for s in rec.subrecords if s.signature in ('RNAM', 'MODL')}
                 for adult, child in child_of.items():
                     if adult in named:
                         add(rec, 'MODL', child, _ARMA_AFTER_MODL)
             elif rec.signature == 'FLST' and self.fid(rec) not in beard_only:
-                named = {_u32(bytes(s.data)) for s in rec.get_subrecords('LNAM')}
+                named = {records.unpack_u32(bytes(s.data)) for s in rec.get_subrecords('LNAM')}
                 for adult, child in child_of.items():
                     if adult in named:
                         add(rec, 'LNAM', child, _FLST_AFTER_LNAM, keep_sorted=False)
@@ -334,8 +334,8 @@ class _Builder:
         for rec in self.main:
             if rec.signature == 'HDPT' and rec.get_subrecord('RNAM') is not None:
                 pnam = rec.get_subrecord('PNAM')
-                kind = _u32(bytes(pnam.data)) if pnam is not None else None
-                types.setdefault(_u32(bytes(rec.get_subrecord('RNAM').data)), set()).add(kind)
+                kind = records.unpack_u32(bytes(pnam.data)) if pnam is not None else None
+                types.setdefault(records.unpack_u32(bytes(rec.get_subrecord('RNAM').data)), set()).add(kind)
         return {fid for fid, kinds in types.items() if kinds == {FACIAL_HAIR}}
 
 
@@ -445,7 +445,7 @@ def incapacitation_override(plugins, strings_for):
                 struct.pack_into('<I', new, 12, keyword)
                 out.append(SubRecord('CTDA', bytes(new)))
                 if citc is not None:
-                    citc.data = struct.pack('<I', _u32(bytes(citc.data)) + 1)
+                    citc.data = struct.pack('<I', records.unpack_u32(bytes(citc.data)) + 1)
                 added += 1
     if not added:
         return None, f"{INCAPACITATE} has no GetIsRace {CHILD_RACE} condition to stand beside"

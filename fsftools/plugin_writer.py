@@ -8,6 +8,7 @@ import struct
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+from fsftools import records
 from fsftools.formid_remap import Remapper, remap_npc
 from fsftools.furrify_npc import NpcChange
 
@@ -15,10 +16,6 @@ _FLOAT_ONE = struct.pack('<f', 1.0)
 
 # NPC_ subrecords that follow the head parts (sf1 NPC_ definition).
 _AFTER_PNAM = ('ZNAM', 'NAM5')
-
-
-def _z(s: str) -> bytes:
-    return s.encode('utf-8') + b'\x00'
 
 
 def _plugin_name(plugin) -> str:
@@ -139,7 +136,7 @@ def _build_override(change: NpcChange, race_ids, strings_for, masters: List[str]
             sr = npc.get_subrecord(sig)
             if sr is not None and len(sr.data) == 4:
                 string_id = struct.unpack_from('<I', sr.data, 0)[0]
-                sr.data = _z(strings_for(source.plugin).get(string_id, change.npc_editorid))
+                sr.data = records.zstr(strings_for(source.plugin).get(string_id, change.npc_editorid))
 
     _clear_traits_template(npc)
 
@@ -190,9 +187,9 @@ def _write_appearance_block(npc, change):
     block = [_new_sub('EDCT', bytes([len(change.tints)]))]
     for tint in change.tints:
         block += [_new_sub('MNAM', struct.pack('<I', 1)),  # Simple group
-                  _new_sub('TNAM', _z(tint.slot)),
-                  _new_sub('QNAM', _z(tint.option)),
-                  _new_sub('VNAM', _z(tint.texture)),
+                  _new_sub('TNAM', records.zstr(tint.slot)),
+                  _new_sub('QNAM', records.zstr(tint.option)),
+                  _new_sub('VNAM', records.zstr(tint.texture)),
                   _new_sub('NNAM', tint.color),
                   _new_sub('INTV', struct.pack('<I', tint.intensity))]
     if 'MRSV' in kept:
@@ -200,9 +197,9 @@ def _write_appearance_block(npc, change):
     if change.phenotype_id is not None:
         block.append(_new_sub('FMRI', struct.pack('<I', change.phenotype_id)))
         for region in change.face_regions:
-            block += [_new_sub('FMRG', _z(region)), _new_sub('FMRS', _FLOAT_ONE)]
+            block += [_new_sub('FMRG', records.zstr(region)), _new_sub('FMRS', _FLOAT_ONE)]
     for key in sorted(change.morph_groups):
-        block += [_new_sub('BMPN', _z(key)), _new_sub('BMPV', struct.pack('<f', change.morph_groups[key]))]
+        block += [_new_sub('BMPN', records.zstr(key)), _new_sub('BMPV', struct.pack('<f', change.morph_groups[key]))]
     if 'ATTX' in kept:
         block.append(kept['ATTX'])
     subs[start:stop] = block
@@ -216,12 +213,12 @@ def _set_string(npc, sig: str, value: str):
     """Set a colour string, adding it in its place if the record has none."""
     sub = npc.get_subrecord(sig)
     if sub is not None:
-        sub.data = _z(value)
+        sub.data = records.zstr(value)
         return
     later = _COLOURS[_COLOURS.index(sig) + 1:]
     subs = npc.subrecords
     at = next((i for i, s in enumerate(subs) if s.signature in later), len(subs))
-    subs.insert(at, _new_sub(sig, _z(value)))
+    subs.insert(at, _new_sub(sig, records.zstr(value)))
 
 
 def _write_tail(npc, change):

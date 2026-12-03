@@ -5,10 +5,10 @@ to delete the lines you're happy with and edit the rest.
 """
 import json
 import re
-import struct
 
 from fsftools.config import INTV_PER_UNIT
-from fsftools.race_data import PART_FACIAL_HAIR
+from fsftools import records
+from fsftools.records import PART_FACIAL_HAIR
 
 _BARE = re.compile(r'^[A-Za-z0-9_-]+$')
 
@@ -22,13 +22,7 @@ def _q(value: str) -> str:
 
 
 def _own(npc, sig):
-    sub = npc.get_subrecord(sig)
-    return bytes(sub.data).rstrip(b'\0').decode('utf-8', 'replace') if sub is not None else None
-
-
-def _part_type(hdpt):
-    pnam = hdpt.get_subrecord('PNAM')
-    return struct.unpack('<I', bytes(pnam.data[:4]))[0] if pnam is not None and len(pnam.data) >= 4 else None
+    return records.text(npc.get_subrecord(sig))
 
 
 def show(change, races, child: bool, pinned=False) -> str:
@@ -54,7 +48,7 @@ def show(change, races, child: bool, pinned=False) -> str:
         hair = 'keep'               # several parts, or a human hair with no fitted copy
     lines.append(f'hair = {_q(hair)}')
     if not child:
-        beard = next((p.editor_id for p in change.head_parts if _part_type(p) == PART_FACIAL_HAIR), 'none')
+        beard = next((p.editor_id for p in change.head_parts if records.part_type(p) == PART_FACIAL_HAIR), 'none')
         lines.append(f'facial_hair = {_q(beard)}')
         if change.facial_hair_color:
             lines.append(f'facial_hair_color = {_q(change.facial_hair_color)}')

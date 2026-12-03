@@ -26,6 +26,8 @@ from pathlib import Path
 from esplib import Plugin, SubRecord
 from esplib.utils import FormID
 
+from fsftools import records
+
 # String subrecords rewritten in a copy, by record type. Others are binary or left alone.
 STRING_SUBS = {
     'RACE': {'EDID', 'FULL', 'SNAM', 'BSTT', 'HSTT', 'FSTT', 'FCTP', 'MPGM', 'FMRU', 'FMRN', 'FMRS'},
@@ -52,16 +54,8 @@ def load_config(path) -> dict:
         return tomllib.load(f)
 
 
-def _u32(data: bytes) -> int:
-    return struct.unpack('<I', data)[0]
-
-
-def _string(sub) -> str:
-    return bytes(sub.data).rstrip(b'\0').decode('cp1252')
-
-
 def _set_string(sub, text: str):
-    sub.data = text.encode('cp1252') + b'\0'
+    sub.data = records.zstr(text)
 
 
 def _matches(edid: str, patterns) -> bool:
@@ -95,7 +89,7 @@ class Rewriter:
         subs = STRING_SUBS.get(rec.signature, set())
         for s in rec.subrecords:
             if s.signature in subs and (rename_edid or s.signature != 'EDID'):
-                _set_string(s, self.text(_string(s)))
+                _set_string(s, self.text(records.text(s)))
         self._repoint(rec)
 
     def _drop_entries(self, rec):
@@ -109,17 +103,17 @@ class Rewriter:
                 while j < len(subs) and subs[j].signature in members:
                     j += 1
                 entry = subs[i:j]
-                texts = [_string(e) for e in entry if e.signature not in ('NNAM', 'BMPV', 'FMRI')]
+                texts = [records.text(e) for e in entry if e.signature not in ('NNAM', 'BMPV', 'FMRI')]
                 if self.dropped_entry(texts):
                     removed += 1
                 else:
                     out += entry
                 i = j
                 continue
-            if s.signature in singles and self.dropped_entry([_string(s)]):
+            if s.signature in singles and self.dropped_entry([records.text(s)]):
                 i += 1
                 continue
-            if len(s.data) == 4 and _u32(s.data) in self.dropped and s.signature not in ('ITMC', 'NNAM'):
+            if len(s.data) == 4 and records.read_u32(s) in self.dropped and s.signature not in ('ITMC', 'NNAM'):
                 i += 1                      # a reference to a record that doesn't carry over
                 continue
             out.append(s)
@@ -127,7 +121,7 @@ class Rewriter:
         rec.subrecords[:] = out
         if removed and rec.signature == 'AVMD':
             itmc = rec.get_subrecord('ITMC')
-            itmc.data = struct.pack('<I', _u32(itmc.data) - removed)
+            itmc.data = struct.pack('<I', records.read_u32(itmc) - removed)
 
     def _repoint(self, rec):
         for s in rec.subrecords:
@@ -161,7 +155,7 @@ def _own(plugin):
 
 def _add_race(rec, sig, race: int, insert_before, keep_sorted=True):
     """Add race as a sig subrecord, unless it's there: in sorted position among its kind, or last."""
-    current = [_u32(s.data) for s in rec.get_subrecords(sig)]
+    current = [records.read_u32(s) for s in rec.get_subrecords(sig)]
     if race in current:
         return False
     subs = rec.subrecords
@@ -169,7 +163,7 @@ def _add_race(rec, sig, race: int, insert_before, keep_sorted=True):
     if positions:
         at = positions[-1] + 1
         if keep_sorted:
-            at = next((i for i in positions if _u32(subs[i].data) > race), at)
+            at = next((i for i in positions if records.read_u32(subs[i]) > race), at)
     else:
         at = next((i for i, s in enumerate(subs) if s.signature in insert_before), len(subs))
     subs.insert(at, SubRecord(sig, struct.pack('<I', race)))
@@ -256,22 +250,22 @@ def copy_species(main: Plugin, player: Plugin, cfg) -> dict:
         if not _matches(rec.editor_id, cfg['shared']['records']):
             continue
         edid = rec.get_subrecord('EDID')
-        name = _string(edid)
+        name = records.text(edid)
         for old, new in renames.items():
             if name.startswith(old):
                 _set_string(edid, new + name[len(old):])
         if rec.signature == 'ARMA':
-            listed = set(_u32(s.data) for s in rec.subrecords if s.signature in ('RNAM', 'MODL'))
+            listed = set(records.read_u32(s) for s in rec.subrecords if s.signature in ('RNAM', 'MODL'))
             for src, new in races.items():
                 if src in listed:
                     _add_race(rec, 'MODL', new, _ARMA_AFTER_MODL)
         elif rec.signature == 'FLST':
-            listed = set(_u32(s.data) for s in rec.get_subrecords('LNAM'))
+            listed = set(records.read_u32(s) for s in rec.get_subrecords('LNAM'))
             for src, new in races.items():
                 if src in listed:
                     # The fox's list isn't sorted (the fox before HumanRace): append.
                     _add_race(rec, 'LNAM', new, _FLST_AFTER_LNAM, keep_sorted=False)
-        shared.append(_string(edid))
+        shared.append(records.text(edid))
 
     # The player plugin: overrides of copied records become overrides of their copies; overrides of
     # dropped ones go; the rest (vanilla records) are rewritten but keep their EditorIDs.
