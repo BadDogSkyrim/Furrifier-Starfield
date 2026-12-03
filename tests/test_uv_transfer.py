@@ -88,3 +88,17 @@ def TEST_UV_TRANSFER_CLI_PAINT():
     img = U.load_image(out)
     assert TT.is_eq(tuple(np.round(img[7, 0, :3], 3)), (1.0, 0.0, 0.0),
                     "the triangle's corner pixel is painted")
+
+
+def TEST_UV_TRANSFER_UV_HELPERS_AGREE():
+    """uv_transfer (inside Blender) and fsftools.uvpaint (painting) each keep a copy of the UV
+    helpers: the Blender side can't count on FSFTools being on the path. They must stay the same."""
+    import numpy as np
+    import uv_transfer as U
+    from fsftools import uvpaint
+    rng = np.random.default_rng(1)
+    src, tgt = rng.random((20, 3, 2)), rng.random((20, 3, 2))
+    a, ok = U._uv_linear(src, tgt)
+    b, ok2 = uvpaint._uv_linear(src, tgt)
+    assert TT.is_true(np.array_equal(a, b) and np.array_equal(ok, ok2), "_uv_linear agrees")
+    assert TT.is_true(np.array_equal(U._rotations(a), uvpaint._rotations(b)), "_rotations agrees")

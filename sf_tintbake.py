@@ -146,7 +146,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import fsftools  # noqa: F401,E402 -- puts PyNifly's pyn and esplib on the path
 
-import uv_transfer                                  # noqa: E402
+from fsftools import uvpaint                        # noqa: E402
 from pyn.sf_materials import material_id            # noqa: E402
 from pyn.sf_files import nif_header_strings         # noqa: E402
 
@@ -832,7 +832,7 @@ def pick(variants, limit, seed):
 # --- compositing ----------------------------------------------------------------------------
 
 def parse_color(spec):
-    c = uv_transfer.parse_flat(spec)
+    c = uvpaint.parse_flat(spec)
     return c if len(c) == 4 else c[:3] + (1.0,)
 
 
@@ -867,7 +867,7 @@ def find_texture(r, path):
 
 def load_texture(r, path, cache):
     if path not in cache:
-        cache[path] = uv_transfer.load_image(find_texture(r, path))
+        cache[path] = uvpaint.load_image(find_texture(r, path))
     return cache[path]
 
 
@@ -1127,7 +1127,7 @@ def read_uvmap(r):
         raise RecipeError(f"uv map {path} not found. uv_transfer.py writes it next to the .blend "
                           f"it ran from, named after the joined mesh: copy it here or point "
                           f"`uvmap` at it")
-    m = uv_transfer.read_map(path)
+    m = uvpaint.read_map(path)
     missing = [str(p) for p in m['parts'] if str(p) not in r['parts']]
     if missing:
         raise RecipeError(f"[parts] doesn't say what paints: {', '.join(missing)} "
@@ -1201,10 +1201,10 @@ def bake(r, force=False, dry_run=False, log=print):
                     textures[part] = parse_color(role)[:3]
                 else:
                     textures[part] = load_texture(r, role, cache)
-            img = uv_transfer.paint(m, textures, size=r['size'])
+            img = uvpaint.paint(m, textures, size=r['size'])
             png = under(out, tex_rel)
             os.makedirs(os.path.dirname(png), exist_ok=True)
-            uv_transfer.save_image(img[..., :3], png)
+            uvpaint.save_image(img[..., :3], png)
             pngs.add(os.path.dirname(png))
 
         write_material(out, mat_game, derive_material(info['doc'], mat_game, color_game))
@@ -1229,14 +1229,13 @@ def bake(r, force=False, dry_run=False, log=print):
 
 
 def convert_dds(folders, log):
-    import sf_texconv
-    from fsftools.texconv import find_texconv
-    texconv = find_texconv()
+    from fsftools import texconv as tc
+    texconv = tc.find_texconv()
     if not texconv:
         raise RecipeError("texconv.exe not found -- set TEXCONV")
     for folder in sorted(folders):
-        jobs, _ = sf_texconv.plan(folder, sf_texconv.DEFAULT_COLOR_FORMAT, False)
-        failed = sf_texconv.convert(texconv, jobs)
+        jobs, _ = tc.plan(folder, tc.DEFAULT_COLOR_FORMAT, False)
+        failed = tc.convert(texconv, jobs)
         if failed:
             raise RecipeError(f"texconv failed on {len(failed)} file(s) in {folder}")
 

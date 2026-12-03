@@ -366,10 +366,10 @@ def _load(data_dir: Path, path: str, cache: Dict, assets: Optional[Path] = None,
           first: Optional[Path] = None) -> np.ndarray:
     """A texture, found as find_asset finds it: a vanilla one (a kept hair's scalp mask) may be only
     in the unpacked assets."""
-    import uv_transfer
+    from fsftools import uvpaint
     if path not in cache:
         found = find_asset(Path(path.replace('\\', '/')), data_dir, assets, first)
-        cache[path] = uv_transfer.load_image(str(found))
+        cache[path] = uvpaint.load_image(str(found))
     return cache[path]
 
 
