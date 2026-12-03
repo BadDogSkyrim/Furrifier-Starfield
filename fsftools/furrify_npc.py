@@ -144,14 +144,15 @@ def plan_individual_furrification(npc_rec, appearance: RaceAppearance, breed_nam
             count, where = appearance.tone_count(sex, phenotype)
             if design.skin_tone >= count:
                 problems.append(f"skin_tone {design.skin_tone}: {where} has 0-{count - 1}")
-    _plan_head_parts(change, appearance, signature, 'none' if child_race else beard_rule, design, problems)
+    _plan_head_parts(change, appearance, signature, 'none' if child_race else beard_rule, design, problems,
+                     child=bool(child_race))
     if design is not None and design.hair not in (None, 'keep'):
         if design.hair != 'none':
             part = _designed_hair(design.hair, plugins, appearance, sex, bool(child_race), problems)
             change.kept_hair = [part] if part is not None else []
         change.head_parts += change.kept_hair
     elif keep_hair_from is not None:
-        change.kept_hair = npc_hair_parts(npc_rec, keep_hair_from, race_head_prefix(appearance, sex), sex)
+        change.kept_hair = npc_hair_parts(npc_rec, keep_hair_from, race_head_prefix(appearance, sex, bool(child_race)), sex)
         own = npc_hair_parts(npc_rec, keep_hair_from)
         change.unfitted_hair = [h.editor_id for h, o in zip(change.kept_hair, own)
                                 if h is o and h.get_subrecord('MODL') is not None]   # no model: nothing to fit
@@ -177,7 +178,7 @@ def _designed_hair(name, plugins, appearance, sex, child, problems):
     if records.part_type(part) != PART_HAIR:
         problems.append(f"hair {name} isn't a hair head part in the load order")
         return None
-    prefix = race_head_prefix(appearance, sex)
+    prefix = race_head_prefix(appearance, sex, child)
     if prefix and not name.lower().startswith(prefix.lower() + '_'):
         part = fitted_hair(plugins, name, prefix, sex if child else None)
         if part is None:
@@ -223,16 +224,19 @@ def _plan_colours(change, appearance, design, problems):
             change.eye_color = design.eye_color
 
 
-def race_head_prefix(appearance, sex: str) -> Optional[str]:
+def race_parts(appearance, sex: str, child: bool = False) -> list:
+    """The race's head parts for this sex; a child's are its child race's, when that's loaded."""
+    kids = getattr(appearance, 'child_parts', None) if child else None
+    return list((kids if kids is not None else appearance.base_parts).get(sex, []))
+
+
+def race_head_prefix(appearance, sex: str, child: bool = False) -> Optional[str]:
     """The prefix of the race's head for this sex (FSFCanine_Female_Head -> FSFCanine), which
-    names the hair fitted to it; None if the race has no face part or it isn't named that way."""
+    names the hair fitted to it; a child's is its child race's head's. None if it has no face part."""
     from fsftools.hair_stage import head_prefix
-    for part in appearance.base_parts.get(sex, []):
+    for part in race_parts(appearance, sex, child):
         if records.part_type(part) == PART_FACE:
-            try:
-                return head_prefix(part)
-            except ValueError:
-                return None
+            return head_prefix(part)
     return None
 
 
@@ -256,14 +260,15 @@ def _pick(options, signature: str, salt: str):
     return options[_stable_hash(f'{signature}:{salt}') % len(options)]
 
 
-def _plan_head_parts(change, appearance, signature, beard_rule=None, design=None, problems=None):
-    """The race's parts for this sex, plus one random facial-hair part if the sex has any and the
+def _plan_head_parts(change, appearance, signature, beard_rule=None, design=None, problems=None,
+                     child: bool = False):
+    """The race's parts for this sex (a child's: its child race's), plus one random facial-hair part if the sex has any and the
     NPC passes the race's facial-hair chance. Every PNAM is rewritten, so a miss drops any beard.
     beard_rule (Kinship.beard_rule): 'none' gives no beard (a child, or a quest copy without one
     when another copy has one); ('pick', i) gives a copy the i-th beard on from where its group's
     roll lands, skipping the chance, so different vanilla beards get different furry ones.
     A design's facial_hair ('none' or a part) replaces all that, and its colour the colour's roll."""
-    change.head_parts = list(appearance.base_parts[change.sex])
+    change.head_parts = race_parts(appearance, change.sex, child)
     candidates = appearance.facial_hair[change.sex]
     want = design.facial_hair if design is not None else None
     colour = design.facial_hair_color if design is not None else None

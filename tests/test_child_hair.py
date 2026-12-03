@@ -1,7 +1,8 @@
-"""The hair stage's child hairs: ChildRace's hairs fitted to the child races' head.
+"""The hair stage's child hairs: ChildRace's hairs fitted to the child races' heads.
 
 The snapshot's FSF.esm has no child races; the fixture adds them (sf_races build) and lays that
-FSF.esm over the test view."""
+FSF.esm over the test view. The fox child wears a head of its own (fsfdata.CHILD_HEAD, one for boys
+and girls, as Bad Dog makes them); the hyena child still wears the adult canine head."""
 import re
 import subprocess
 import sys
@@ -13,18 +14,39 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fsftools.hair_stage import CHARGEN_LISTS, child_edid, race_list_edid  # noqa: E402
 from fsftools.records import FLAG_EXTRA_PART, FLAG_FEMALE, FLAG_MALE  # noqa: E402
 from tests import tt  # noqa: E402
-from tests.fsfdata import BUILTIN, FIT_HEADS, RACES, SCHEME, child_view, game_data, with_kinds  # noqa: E402
+from tests.fsfdata import (BUILTIN, CHILD_HEAD, FIT_HEADS, RACES, SCHEME, child_view, game_data,  # noqa: E402
+                           with_kinds)
 
 ROOT = Path(__file__).resolve().parent.parent
 CHILDREN = ['FSFFoxChildRace', 'FSFHyenaChildRace']
 HAIRS = ['Human_Child_Hair_Cropped', 'Human_Child_Hair_Ponytail_HairMesh']
-FITTED = [f'FSFCanine_{sex}_Child_Hair_{h}' for sex in ('Male', 'Female')
+PREFIXES = {'FSFFoxChild': 'FSFFoxChildRace', 'FSFCanine': 'FSFHyenaChildRace'}   # head -> its child race
+FITTED = [f'{prefix}_{sex}_Child_Hair_{h}' for prefix in PREFIXES for sex in ('Male', 'Female')
           for h in ('Cropped', 'Ponytail_HairMesh', 'Ponytail_HairTie')]
 
 
 class R:
     def __init__(self, edid):
         self.editor_id = edid
+
+
+def test_head_prefix():
+    from fsftools.hair_stage import head_prefix
+    assert head_prefix(R('FSFCanine_Female_Head')) == 'FSFCanine'
+    assert head_prefix(R('FSFFoxChild_Head')) == 'FSFFoxChild'     # one head for boys and girls
+    assert head_prefix(R('FSFWolfChildHead')) == 'FSFWolfChild'
+    assert head_prefix(R('FSFOddName')) == 'FSFOddName'
+
+
+def test_a_child_wears_its_child_races_parts():
+    from types import SimpleNamespace
+
+    from fsftools.furrify_npc import race_parts
+    adult = SimpleNamespace(base_parts={'MALE': ['adult head']}, child_parts={'MALE': ['child head']})
+    assert race_parts(adult, 'MALE') == ['adult head']
+    assert race_parts(adult, 'MALE', child=True) == ['child head']
+    no_child = SimpleNamespace(base_parts={'MALE': ['adult head']}, child_parts=None)  # not loaded
+    assert race_parts(no_child, 'MALE', child=True) == ['adult head']
 
 
 def test_child_hair_names():
@@ -72,14 +94,17 @@ def fitted(tmp_path_factory):
     if not Path(tt.SF_ASSETS).is_dir():
         pytest.fail(f'asset folder missing: {tt.SF_ASSETS}')
     tmp = tmp_path_factory.mktemp('childhair')
-    data, races, out = child_view(tmp), races_with(tmp, HAIRS), tmp / 'mod'
+    data, races, out = child_view(tmp, own_head=True), races_with(tmp, HAIRS), tmp / 'mod'
     log = hair_only(data, out, races)
     return data, races, out, log
 
 
-def test_child_hairs_are_fitted_once_per_sex(fitted):
+def test_child_hairs_are_fitted_once_per_sex_and_head(fitted):
     _, _, out, log = fitted
-    assert '4 refitted' in log, log          # two hairs per sex; the tie comes with the ponytail
+    assert '8 refitted' in log, log          # two hairs per sex and head; the tie comes with the ponytail
+    assert 'FSFFoxChild MALE: 2 child hairs for FSFFoxChildRace' in log, log
+    assert 'FSFFoxChild FEMALE: 2 child hairs for FSFFoxChildRace' in log, log
+    assert 'FSFCanine MALE: 2 child hairs for FSFHyenaChildRace' in log, log
     _, recs = records(out / 'FSFHair.esm')
     assert {e for s, e in recs if s == 'HDPT'} == set(FITTED)
 
@@ -125,17 +150,19 @@ def test_a_fit_heads_mistake_is_one_error(tmp_path):
     assert 'Gone.nif' in str(e.value) and 'performace' in str(e.value)
 
 
-def test_child_hairs_list_only_the_child_races(fitted):
+def test_child_hairs_list_only_the_child_races_wearing_the_head(fitted):
     _, _, out, _ = fitted
     plugin, recs = records(out / 'FSFHair.esm')
-    races = recs[('FLST', 'FSFCanine_ChildHairRaces')]
     from esplib import Plugin
     fsf = Plugin.load(str(fitted[0] / 'FSF.esm'), only_signatures={'RACE'})
     by = {int(r.form_id.value): r.editor_id for r in fsf}
-    assert sorted(by[int.from_bytes(bytes(s.data), 'little')] for s in races.get_subrecords('LNAM')) == CHILDREN
-    for edid in FITTED:
-        assert int.from_bytes(bytes(recs[('HDPT', edid)].get_subrecord('RNAM').data), 'little') == \
-            int(races.form_id.value)
+    for prefix, child in PREFIXES.items():
+        races = recs[('FLST', f'{prefix}_ChildHairRaces')]
+        assert [by[int.from_bytes(bytes(s.data), 'little')] for s in races.get_subrecords('LNAM')] == [child]
+        for edid in FITTED:
+            if edid.startswith(prefix + '_'):
+                assert int.from_bytes(bytes(recs[('HDPT', edid)].get_subrecord('RNAM').data), 'little') == \
+                    int(races.form_id.value)
     assert ('FLST', 'FSFCanine_HairRaces') not in recs      # no adult hair was asked for
 
 
@@ -156,14 +183,20 @@ def test_child_hairs_have_performance_morphs_only(fitted):
         hdpt = recs[('HDPT', edid)]
         model = _text(hdpt.get_subrecord('MODL'))
         sex = 'Male' if '_Male_' in edid else 'Female'
-        assert model.lower().startswith(f'actors\\fsfcanine\\hair\\child\\{sex.lower()}\\'), model
+        prefix = edid.split('_')[0]           # the two heads share a folder: the paths keep them apart
+        assert model.lower().startswith(f'actors\\fsfcanine\\hair\\child\\{prefix.lower()}\\{sex.lower()}\\'), model
         assert (out / 'Meshes' / model.replace('\\', '/')).is_file(), model
         mrph = recs[('MRPH', f'MORPH_{edid}')]
         assert mrph.get_subrecord('TCMP') is None, edid
         tmpp = mrph.get_subrecord('TMPP')
         if tmpp is not None:                  # a part no key moves has none (the female's tie)
             assert (out / _text(tmpp).replace('\\', '/') / 'morph.dat').is_file()
-    assert recs[('MRPH', 'MORPH_FSFCanine_Male_Child_Hair_Cropped')].get_subrecord('TMPP') is not None
+    for prefix in PREFIXES:
+        assert recs[('MRPH', f'MORPH_{prefix}_Male_Child_Hair_Cropped')].get_subrecord('TMPP') is not None
+    # One head serves both sexes: each sex's morphs have their own folder.
+    tmpp = {_text(recs[('MRPH', f'MORPH_FSFFoxChild_{s}_Child_Hair_Cropped')].get_subrecord('TMPP'))
+            for s in ('Male', 'Female')}
+    assert len(tmpp) == 2, tmpp
 
 
 def test_child_hairs_are_not_chargen_options(fitted):
@@ -179,7 +212,7 @@ def test_a_rerun_fits_no_child_hair(fitted):
     data, races, out, _ = fitted
     before = (out / 'FSFHair.esm').read_bytes()
     log = hair_only(data, out, races)
-    assert '0 refitted, 4 up to date' in log, log
+    assert '0 refitted, 8 up to date' in log, log
     assert (out / 'FSFHair.esm').read_bytes() == before
 
 
@@ -192,8 +225,8 @@ def test_without_the_child_races_it_says_so(tmp_path):
 
 # --- the furrifier puts them on children ------------------------------------------------------
 
-KIDS = {'UC_NA_BobbyKatz': 'FSFCanine_Male_Child_Hair_Cropped',            # vanilla Cropped
-        'EncChildFaceF02': 'FSFCanine_Female_Child_Hair_Ponytail_HairMesh'}  # vanilla Ponytail
+KIDS = {'UC_NA_BobbyKatz': 'FSFFoxChild_Male_Child_Hair_Cropped',            # vanilla Cropped
+        'EncChildFaceF02': 'FSFFoxChild_Female_Child_Hair_Ponytail_HairMesh'}  # vanilla Ponytail
 
 
 @pytest.fixture(scope='module')
@@ -235,6 +268,7 @@ def test_children_get_the_child_race_and_their_fitted_hair(furrified):
         assert race(int.from_bytes(bytes(npc.get_subrecord('RNAM').data), 'little')) == 'FSFFoxChildRace'
         parts = {part(int.from_bytes(bytes(s.data), 'little')) for s in npc.get_subrecords('PNAM')}
         assert hair in parts, (kid, parts)
+        assert CHILD_HEAD in parts and not {'FSFCanine_Male_Head', 'FSFCanine_Female_Head'} & parts, parts
         assert not any('Beard' in (p or '') or 'Ruff' in (p or '') for p in parts), parts
         assert not {s.signature for s in npc.subrecords} & {'FMRI', 'FMRG', 'BMPN'}, kid
     assert 'UC_NA_BobbyKatz -> FSFFoxChild (surname:Katz)' in log

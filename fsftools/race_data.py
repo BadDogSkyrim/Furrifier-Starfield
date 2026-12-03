@@ -135,6 +135,7 @@ class RaceAppearance:
         if self.race is None:
             raise ValueError(f"race {cfg.editorid} not found; is {cfg.plugin} in the load order?")
         self.base_parts = self._load_base_parts(plugins)
+        self.child_parts = self._load_child_parts(plugins)
         self.facial_hair = self._load_facial_hair(plugins)
         self.beard_colors = self._load_part_colors(avm)
         self.phenotype_ids, self.regions = self._load_face_table()
@@ -165,6 +166,29 @@ class RaceAppearance:
                     self.problems.append(f"extra part {edid} is not an HDPT")
                 else:
                     parts[sex].append(hdpt)
+        return parts
+
+    def _load_child_parts(self, plugins):
+        """The child race's parts for each sex, by its male and female head sections (a child's
+        head serves boys and girls, so its sex flags don't say), plus the TOML's extra parts.
+        None if the race has no child race in the load order."""
+        edid = self.cfg.child_race_editorid
+        child = plugins.get_record_by_edid('RACE', edid) if edid else None
+        if child is None:
+            return None
+        parts, sex = {'MALE': [], 'FEMALE': []}, None
+        for sr in child.subrecords:
+            if sr.signature in ('MNAM', 'FNAM'):
+                sex = 'MALE' if sr.signature == 'MNAM' else 'FEMALE'
+            elif sr.signature == 'HEAD' and sex is not None:
+                hdpt = plugins.resolve_form_id(sr.get_form_id(0), child.plugin)
+                if hdpt is None:
+                    self.problems.append(f"{edid} HEAD {sr.data.hex()} does not resolve")
+                else:
+                    parts[sex].append(hdpt)
+        for sex in parts:
+            parts[sex] += [p for p in self.base_parts[sex] if p not in parts[sex]
+                           and p.editor_id in self.cfg.extra_parts_for(sex)]
         return parts
 
     def _load_facial_hair(self, plugins):

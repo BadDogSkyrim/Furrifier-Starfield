@@ -16,8 +16,10 @@ extra parts (a hair tie, beads) are fitted with it, as one, and its fitted copy 
 copies.
 
 Child races (a race TOML's child_race_editorid, made by sf_races build) get ChildRace's hairs the
-same way, from the vanilla child heads (the boy's for male, the girl's for female) to the race's
-head: <prefix>_<Sex>_Child_Hair_Bob, on <prefix>_ChildHairRaces, which lists only the child races.
+same way, from the vanilla child heads (the boy's for male, the girl's for female) to the child
+race's own head, by its male and female head sections (one head may serve boys and girls; a child
+race that still has the adult's head gets hairs fitted to that):
+<prefix>_<Sex>_Child_Hair_Bob, on <prefix>_ChildHairRaces, which lists only the child races.
 Child hairs have no morphs and child races no chargen, so they get performance keys only, and they
 aren't character-creator options. The race's [hair] include/exclude applies to them too.
 
@@ -130,13 +132,18 @@ def child_edid(source_edid: str, prefix: str, sex: str) -> str:
 
 
 def head_prefix(head) -> str:
-    """The head's EditorID up to its sex: FSFCanine_Female_Head -> FSFCanine."""
+    """The head's EditorID up to its sex: FSFCanine_Female_Head -> FSFCanine. A head for both
+    sexes (a child's) names neither: its EditorID without a trailing _Head or Head
+    (FSFFoxChild_Head -> FSFFoxChild), else the whole of it."""
     edid = head.editor_id
     for sex in ('_Male', '_Female'):
         i = edid.find(sex)
         if i > 0:
             return edid[:i]
-    raise ValueError(f'{edid}: no _Male/_Female in the head EditorID')
+    for tail in ('_Head', 'Head'):
+        if edid.endswith(tail) and len(edid) > len(tail):
+            return edid[:-len(tail)]
+    return edid
 
 
 def fitted_edid(source_edid: str, prefix: str) -> str:
@@ -388,15 +395,16 @@ class Fitted:
 def plan_hair(plugins, hdpt, target: HeadShape, prefix: str, folder: str, sex: str, races,
               child: bool = False) -> Fitted:
     """What a fitted hair is called and where its files go; no fitting yet. A child's hair goes
-    under Hair\\Child and gets performance morphs only (a child race has no chargen)."""
+    under Hair\\Child\\<prefix> and gets performance morphs only (a child race has no chargen).
+    Child heads can share a folder, and one child head serves both sexes: the paths say which."""
     model = records.text(hdpt.get_subrecord('MODL'))
     name = Path(model.replace('\\', '/')).name
-    hair = Path('Actors') / folder / 'Hair' / ('Child' if child else '') / sex.capitalize() / name
+    hair = Path('Actors') / folder / 'Hair' / (Path('Child') / prefix if child else '') / sex.capitalize() / name
     edid = child_edid(hdpt.editor_id, prefix, sex) if child else fitted_edid(hdpt.editor_id, prefix)
     out = Fitted(hdpt, edid, str(hair).replace('/', '\\'), list(races), sex, child=child)
     for kind in (('performance',) if child else MORPH_SUBS):
         out.morphs[kind] = str(Path(target.morph_dirs[kind].replace('\\', '/')).parent
-                               / (('Child_' if child else '') + Path(name).stem)).replace('/', '\\')
+                               / ((f'Child_{sex.capitalize()}_' if child else '') + Path(name).stem)).replace('/', '\\')
     mrph = _mrph(plugins, hdpt)
     if mrph is not None and mrph.get_subrecord('MOBC') is not None:
         out.mobc = bytes(mrph.get_subrecord('MOBC').data)
@@ -404,6 +412,16 @@ def plan_hair(plugins, hdpt, target: HeadShape, prefix: str, folder: str, sex: s
         extra = plugins.resolve_form_id(sr.get_form_id(0), hdpt.plugin)
         out.extras.append(plan_hair(plugins, extra, target, prefix, folder, sex, races, child))
     return out
+
+
+def _claim(seen: Dict[str, str], pieces: List[Fitted]):
+    """Claim the pieces' files, before they're written. Two fits writing one file (two heads named
+    alike in one folder) would overwrite each other."""
+    for m in pieces:
+        for path in [m.model, *m.morphs.values()]:
+            other = seen.setdefault(path.lower(), m.edid)
+            if other != m.edid:
+                raise ValueError(f'{other} and {m.edid} would both write {path}')
 
 
 def fit_hair(plugins, assets: Assets, f: Fitted, source: HeadShape, target: HeadShape,
@@ -755,10 +773,17 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
                 log(f'  {cfg.child_race_editorid} isn\'t in the load order (sf_races build makes it): '
                     f'no child hair for it')
         for sex, head in race_heads(plugins, race).items():
-            key = (head_prefix(head), sex)
-            groups.setdefault(key, (head, []))[1].append((race, cfg))
-            if child is not None:
-                child_groups.setdefault(key, (head, []))[1].append((child, cfg))
+            groups.setdefault((head_prefix(head), sex), (head, []))[1].append((race, cfg))
+        if child is not None:
+            heads = section_heads(plugins, child)
+            for sex in SEXES:
+                if sex not in heads:
+                    raise ValueError(f'{child.editor_id} has no {sex.lower()} face part')
+                key = (head_prefix(heads[sex]), sex)
+                if key in child_groups and child_groups[key][0].editor_id != heads[sex].editor_id:
+                    raise ValueError(f'{child_groups[key][0].editor_id} and {heads[sex].editor_id} both '
+                                     f'name their fitted hairs {key[0]}: rename one')
+                child_groups.setdefault(key, (heads[sex], []))[1].append((child, cfg))
 
     from fsftools.fit_cache import FitCache
     cache = FitCache(out_dir, _manifest(plugin_name))
@@ -767,7 +792,8 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
     by_prefix: Dict[str, list] = {}
     child_by_prefix: Dict[str, list] = {}
     skipped, refit, kept = [], 0, 0
-    jobs = [HairJob(prefix, sex, head, members, False) for (prefix, sex), (head, members) in sorted(groups.items())] + \
+    claimed: Dict[str, str] = {}               # file -> the fitted hair writing it
+    jobs =[HairJob(prefix, sex, head, members, False) for (prefix, sex), (head, members) in sorted(groups.items())] + \
         [HairJob(prefix, sex, head, members, True) for (prefix, sex), (head, members) in sorted(child_groups.items())]
     for job in jobs:
         prefix, sex, head, child = job.prefix, job.sex, job.head, job.child
@@ -796,12 +822,14 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
             into.setdefault(prefix, [all_races, []])
             continue
         source = load_head(plugins, files, source_head, log, kinds, stand_ins.get(source_head.editor_id))
-        target = load_head(plugins, files, head, log, stand_in=stand_ins.get(head.editor_id))
+        target = load_head(plugins, files, head, log, ('performance',) if child else tuple(MORPH_SUBS),
+                           stand_ins.get(head.editor_id))
         fitted = []
         with Progress(f'Fitting {prefix} {sex} {what}', len(candidates)) as bar:
             for hdpt, takers in candidates:
                 f = plan_hair(plugins, hdpt, target, prefix, head_folder(head), sex, takers, child)
                 pieces = [f] + f.extras
+                _claim(claimed, pieces)
                 f.digest = _digest(FITTER_VERSION, ears_move_hair, source.digest, target.digest,
                                    *[x for m in pieces for x in
                                      [m.model, *[f'{s.signature}:{bytes(s.data).hex()}' for s in m.source.subrecords],
