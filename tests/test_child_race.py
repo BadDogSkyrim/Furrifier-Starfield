@@ -341,3 +341,46 @@ def test_racecheck_takes_a_shared_skin_piece_for_another_child(built, tmp_path):
     assert any('FSFHyena_AA_Naked_Tail: a piece for FSFHyenaChildRace' in m
                for m in _said(rep, rc.OK, 'body'))
     assert not [m for m in _said(rep, rc.WARN, 'body') if 'Armor Race' in m]
+
+
+# --- sf_racecheck: a child race's own head ------------------------------------------------------
+
+def _own_head_check(tmp_path, edit=None):
+    """check_child_races over fsfdata.child_view(own_head=True): the fox child wears FSFFoxChild_Head,
+    the hyena child the adult's. `edit(fsf)` changes the view's FSF.esm first."""
+    import sf_racecheck as rc
+    from fsfdata import child_view
+    view = child_view(tmp_path, own_head=True)
+    if edit is not None:
+        fsf = Plugin.load(view / 'FSF.esm')
+        edit(fsf)
+        target = (view / 'FSF.esm').resolve()
+        (view / 'FSF.esm').unlink()                   # a link into the overlay: replace, not write through
+        fsf.save(view / 'FSF.esm')
+        assert target.exists()
+    data = [str(view)]
+    rep = rc.Report()
+    order = rc.load_order_names(data, plugin=str(view / 'FSF.esm'))
+    plugins = rc.load_plugins(rep, data, order)
+    for adult in ADULTS:
+        rc.check_child_races(rep, rc.find_race(plugins, adult), plugins, rc.official_plugins(order), data)
+    return rc, rep
+
+
+def test_racecheck_passes_a_childs_own_head(tmp_path):
+    rc, rep = _own_head_check(tmp_path)
+    assert _said(rep, rc.FAIL, 'child') == [] and _said(rep, rc.WARN, 'child') == []
+    ok = _said(rep, rc.OK, 'child')
+    assert any(m.startswith('FSFFoxChildRace male/female head FSFFoxChild_Head: its own head') for m in ok), ok
+    info = _said(rep, rc.INFO, 'child')
+    assert any(m.startswith("FSFHyenaChildRace male head FSFCanine_Male_Head: the adult's head") for m in info), info
+
+
+def test_racecheck_reports_a_child_head_whose_race_list_leaves_the_child_out(tmp_path):
+    def edit(fsf):
+        lst = _rec(fsf, 'FSFFoxChildHeadRaces')
+        lst.get_subrecord('LNAM').data = struct.pack('<I', _fid(_rec(fsf, 'FSFHyenaChildRace')))
+    rc, rep = _own_head_check(tmp_path, edit)
+    fails = _said(rep, rc.FAIL, 'child')
+    assert fails == ["FSFFoxChildRace male/female head FSFFoxChild_Head: its race list "
+                     "(FSFFoxChildHeadRaces) doesn't name FSFFoxChildRace"], fails

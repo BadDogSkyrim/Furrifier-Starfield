@@ -2169,9 +2169,10 @@ def facial_hair_lists(plugins):
     return {k for k, v in kinds.items() if v == {FACIAL_HAIR}}
 
 
-def check_child_races(rep, race, plugins, official):
+def check_child_races(rep, race, plugins, official, data=None):
     """Wherever a mod names an adult race, it names the adult's child race too: armor addons
-    and form lists. A list only facial-hair head parts use is left out."""
+    and form lists. A list only facial-hair head parts use is left out. With `data`, the child
+    race's head too (check_child_heads)."""
     pair = child_pair(rep, race, plugins)
     if pair is None:
         return
@@ -2196,6 +2197,88 @@ def check_child_races(rep, race, plugins, official):
                                 "adult is named."])
         else:
             rep.ok('child', f"Everything naming {adult.editor_id} names {child.editor_id} too")
+        if data is not None:
+            check_child_heads(rep, data, adult, child, plugins)
+
+
+def section_faces(race, plugins):
+    """The race's face part for each sex, by its male and female head sections: a child's head
+    serves boys and girls, so its sex flags don't say."""
+    out, sex = {}, None
+    for sr in race.subrecords:
+        if sr.signature in ('MNAM', 'FNAM'):
+            sex = 'male' if sr.signature == 'MNAM' else 'female'
+        elif sr.signature == 'HEAD' and sex is not None:
+            h = plugins.resolve_form_id(sr.get_form_id(), race.plugin)
+            pnam = h.get_subrecord('PNAM') if h is not None else None
+            if pnam is not None and pnam.get_uint32() == HDPT_FACE:
+                out.setdefault(sex, h)
+    return out
+
+
+def check_child_heads(rep, data, adult, child, plugins):
+    """A child race's own head (made in the CK): its race list names the child race, and its
+    performance morphs are there, with HideEar (the hair fit folds the ears with it) and, where
+    vanilla's child head is loose to compare, vanilla's key names (the game plays them by name)."""
+    adult_faces, faces = section_faces(adult, plugins), section_faces(child, plugins)
+    for head in {id(h): h for h in faces.values()}.values():
+        sexes = '/'.join(s for s, h in faces.items() if h is head)
+        who = f"{child.editor_id} {sexes} head {head.editor_id}"
+        theirs = adult_faces.get(sexes.split('/')[0])
+        if theirs is not None and theirs.editor_id == head.editor_id:
+            rep.info('child', f"{who}: the adult's head (a child of its own can be put on the child "
+                              f"race in the CK)")
+            continue
+        lst = plugins.resolve_reference(head, 'RNAM')
+        named = [plugins.resolve_form_id(s.get_form_id(), lst.plugin) for s in lst.get_subrecords('LNAM')] \
+            if lst is not None else []
+        if child not in named:
+            rep.fail('child', f"{who}: its race list ({lst.editor_id if lst is not None else 'none'}) "
+                              f"doesn't name {child.editor_id}")
+        mrph = plugins.resolve_reference(head, 'MNAM') if head.get_subrecord('MNAM') else None
+        rel = text(mrph, 'TMPP') if mrph is not None else None
+        if not rel:
+            rep.fail('child', f"{who}: no performance morphs (MNAM -> MRPH TMPP)",
+                     "A child's face moves by its performance morphs, and the hair fit needs HideEar.")
+            continue
+        f = data_path(data, rel, 'morph.dat')
+        try:
+            m = MorphFile.from_file(f)
+        except Exception as e:
+            rep.fail('child', f"{who}: performance morph.dat could not be read: {e}", f)
+            continue
+        verts = model_mesh_verts(data, text(head, 'MODL'))
+        if not m.records:
+            rep.fail('child', f"{who}: performance morph.dat has no morph data -- crashes the CK", rel)
+        elif verts is not None and m.num_vertices != verts:
+            rep.fail('child', f"{who}: performance morph has {m.num_vertices} verts, its mesh has {verts}", rel)
+        names = set(m.morph_names)
+        if 'HideEar' not in names:
+            rep.warn('child', f"{who}: no HideEar performance morph",
+                     "The hair fit folds the ears with it: without it, hair over the ears is fitted "
+                     "with the ears out.")
+        vanilla = vanilla_child_keys(data, plugins)
+        if vanilla is None:
+            rep.ok('child', f"{who}: its own head, {len(names)} performance keys")
+        elif vanilla - names:
+            rep.warn('child', f"{who}: {len(vanilla - names)} of vanilla's child performance keys missing",
+                     sorted(vanilla - names))
+        else:
+            rep.ok('child', f"{who}: its own head, with every vanilla child performance key")
+
+
+def vanilla_child_keys(data, plugins):
+    """The performance key names of vanilla's child heads, if their morph.dat is loose; else None."""
+    race = find_race(plugins, CHILD_RACE)
+    keys = None
+    for head in (section_faces(race, plugins).values() if race is not None else []):
+        mrph = plugins.resolve_reference(head, 'MNAM') if head.get_subrecord('MNAM') else None
+        rel = text(mrph, 'TMPP') if mrph is not None else None
+        f = data_path(data, rel, 'morph.dat') if rel else None
+        if f is None or not os.path.exists(f):
+            return None
+        keys = (keys or set()) | set(MorphFile.from_file(f).morph_names)
+    return keys
 
 
 # Starfield.esm's condition ActorShouldShowSpacesuit lets an actor show a spacesuit only if its
@@ -2420,7 +2503,7 @@ def run(args, out):
     check_race_misc(rep, race)
     check_spacesuit(rep, race, plugins, crowd)
     if not crowd:
-        check_child_races(rep, race, plugins, official)
+        check_child_races(rep, race, plugins, official, args.data)
     if crowd:
         rep.info('race', f"crowd race (Armor Race {CROWD_RACE}): head, eyes and arms come from "
                          f"the head armor, so the head part, tint, skin tone and face texture "
