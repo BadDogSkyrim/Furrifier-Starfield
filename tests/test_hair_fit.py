@@ -56,6 +56,64 @@ def test_radial_hits_sphere():
     assert np.abs(r - 0.1).max() < 0.001
 
 
+def _radial_hits_every_triangle(head, dirs):
+    """radial_hits as it was: each ray's cone test against every triangle. The gridded one must give
+    the same hits to the bit."""
+    v0, v1, v2 = (head.verts[head.tris[:, k]] for k in range(3))
+    unit = [v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12) for v in (v0, v1, v2)]
+    c = unit[0] + unit[1] + unit[2]
+    c /= np.maximum(np.linalg.norm(c, axis=1, keepdims=True), 1e-12)
+    cos_cone = np.minimum.reduce([(u * c).sum(1) for u in unit]) - 1e-6
+    cos_cone[cos_cone <= 0] = -2.0
+    e1, e2 = v1 - v0, v2 - v0
+    ri, ti = np.nonzero((dirs[:, None, :] * c[None, :, :]).sum(-1) >= cos_cone[None, :])
+    dd = dirs[ri]
+    p = np.cross(dd, e2[ti])
+    det = (e1[ti] * p).sum(1)
+    ok = np.abs(det) > 1e-14
+    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+    tv = -v0[ti]
+    u = (tv * p).sum(1) * inv
+    q = np.cross(tv, e1[ti])
+    v = (dd * q).sum(1) * inv
+    t = (e2[ti] * q).sum(1) * inv
+    hit = ok & (u >= -1e-7) & (v >= -1e-7) & (u + v <= 1 + 1e-7) & (t > 0)
+    best = np.full(len(dirs), -np.inf)
+    np.maximum.at(best, ri[hit], t[hit])
+    best[np.isinf(best)] = np.nan
+    return best
+
+
+def test_radial_hits_by_grid_are_every_triangles():
+    """The direction grid only narrows which triangles a ray is tested against: a lumpy closed
+    surface, rays every way (poles and cube-face edges included), the same hits as testing all."""
+    v, t = sphere(0.1, 32)
+    v = v * (1 + 0.3 * np.sin(5 * v[:, :1] / 0.1) * np.cos(3 * v[:, 1:2] / 0.1))
+    rng = np.random.default_rng(2)
+    d = rng.normal(size=(3000, 3))
+    d = np.vstack([d, np.eye(3), -np.eye(3), [[1, 1, 0], [1, -1, 1], [0, 1, 1]]])
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    head = hair_fit.Head(v, t)
+    assert np.array_equal(hair_fit.radial_hits(head, d), _radial_hits_every_triangle(head, d), equal_nan=True)
+
+
+def test_nearest_is_exact_and_ordered():
+    """The k nearest by a grid are the k nearest by brute force, nearest first, ties by index:
+    near a surface, far from it, and with exact ties (a mirror-symmetric cloud)."""
+    rng = np.random.default_rng(4)
+    v, _ = sphere(0.1, 40)
+    half = rng.normal(size=(500, 3)) * 0.05
+    mirror = np.vstack([half, half * [-1, 1, 1]])          # every point has its mirror's distances
+    cases = [(v, v * 1.02 + rng.normal(size=v.shape) * 1e-3), (v, rng.normal(size=(300, 3))),
+             (mirror, np.c_[np.zeros(200), rng.normal(size=(200, 2)) * 0.05])]
+    for ref, pts in cases:
+        for k in (1, 4, 8):
+            got = hair_fit._nearest(ref, pts, k)
+            d2 = hair_fit._d2(pts[:, None, :], ref[None, :, :])
+            want = np.array([np.lexsort((np.arange(len(ref)), row))[:k] for row in d2])
+            assert np.array_equal(got, want), k
+
+
 def test_fit_moves_by_the_radius_change():
     """Hair 1 cm out from a 10 cm head sits 1 cm out from a 12 cm one: moved 2 cm along its ray."""
     small, t = sphere(0.10)

@@ -291,9 +291,55 @@ def head_in_bone_space(shape: Shape, morph=None) -> Head:
     return Head(shape.to_bone(p), shape.tris)
 
 
-def radial_hits(head: Head, dirs: np.ndarray, chunk: int = 2048) -> np.ndarray:
+_GRID = 8                       # cube-map cells per face edge, for radial_hits
+
+
+def _cube_cells(dirs: np.ndarray, g: int = _GRID) -> np.ndarray:
+    """The cube-map cell (face * g * g + row * g + column) each unit direction falls in."""
+    a = np.abs(dirs)
+    major = a.argmax(1)
+    face = major * 2 + (dirs[np.arange(len(dirs)), major] < 0)
+    other = np.array([[1, 2], [0, 2], [0, 1]])[major]
+    m = np.maximum(a[np.arange(len(dirs)), major], 1e-300)[:, None]
+    uv = np.take_along_axis(dirs, other, 1) / m
+    cell = np.clip(((uv + 1) * 0.5 * g).astype(np.int64), 0, g - 1)
+    return face * g * g + cell[:, 0] * g + cell[:, 1]
+
+
+def _cell_shapes(g: int = _GRID):
+    """(unit centre, angular radius) of every cube-map cell: the radius reaches its corners, with a
+    margin, so a direction in the cell is never further than that from its centre."""
+    centres, radii = [], []
+    edges = np.linspace(-1, 1, g + 1)
+    for face in range(6):
+        axis, sign = divmod(face, 2)
+        sign = -1.0 if sign else 1.0
+        other = [i for i in range(3) if i != axis]
+        for r in range(g):
+            for c in range(g):
+                corners = []
+                for u, v in ((edges[r], edges[c]), (edges[r + 1], edges[c]),
+                             (edges[r], edges[c + 1]), (edges[r + 1], edges[c + 1]),
+                             ((edges[r] + edges[r + 1]) / 2, (edges[c] + edges[c + 1]) / 2)):
+                    p = np.zeros(3)
+                    p[axis], p[other[0]], p[other[1]] = sign, u, v
+                    corners.append(p / np.linalg.norm(p))
+                centre = corners.pop()
+                centres.append(centre)
+                radii.append(max(np.arccos(np.clip(centre @ k, -1, 1)) for k in corners) + 1e-3)
+    return np.array(centres), np.array(radii)
+
+
+_CELLS = _cell_shapes()
+
+
+def radial_hits(head: Head, dirs: np.ndarray, chunk: int = 4096) -> np.ndarray:
     """Distance from the origin to the outermost hit on the head along each unit direction; NaN on
-    a miss. Each triangle is culled by the cone round its centre that holds its corners."""
+    a miss. Each triangle is culled by the cone round its centre that holds its corners.
+
+    A ray's candidate triangles come from its cube-map cell (_cube_cells): those whose cone reaches
+    the cell. That's a superset of the triangles whose cone holds the ray, so the cone test and the
+    hit test that follow see the same pairs a test against every triangle would."""
     v0, v1, v2 = (head.verts[head.tris[:, k]] for k in range(3))
     unit = [v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12) for v in (v0, v1, v2)]
     c = unit[0] + unit[1] + unit[2]
@@ -301,10 +347,27 @@ def radial_hits(head: Head, dirs: np.ndarray, chunk: int = 2048) -> np.ndarray:
     cos_cone = np.minimum.reduce([(u * c).sum(1) for u in unit]) - 1e-6
     cos_cone[cos_cone <= 0] = -2.0         # a cone past 90 degrees: test every ray
     e1, e2 = v1 - v0, v2 - v0
+
+    # Each cell's triangles: those whose cone, widened by the cell's radius, reaches its centre.
+    centres, radii = _CELLS
+    reach = np.arccos(np.clip(cos_cone, -1, 1))[:, None] + radii[None, :]
+    near = (c @ centres.T >= np.cos(np.minimum(reach, np.pi))) | (cos_cone <= -2)[:, None] | (reach >= np.pi)
+    cell_tris = [np.nonzero(near[:, k])[0] for k in range(len(centres))]
+    counts = np.array([len(t) for t in cell_tris])
+    starts = np.concatenate([[0], np.cumsum(counts)[:-1]])
+    flat = np.concatenate(cell_tris) if counts.sum() else np.zeros(0, np.int64)
+
+    cells = _cube_cells(dirs)
     out = np.full(len(dirs), np.nan)
     for s in range(0, len(dirs), chunk):
         d = dirs[s:s + chunk]
-        ri, ti = np.nonzero(d @ c.T >= cos_cone[None, :])
+        cc = cells[s:s + chunk]
+        n = counts[cc]
+        ri = np.repeat(np.arange(len(d)), n)
+        first = np.repeat(starts[cc], n)
+        ti = flat[first + np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)]
+        keep = (d[ri] * c[ti]).sum(1) >= cos_cone[ti]
+        ri, ti = ri[keep], ti[keep]
         if not len(ri):
             continue
         dd = d[ri]
@@ -326,16 +389,87 @@ def radial_hits(head: Head, dirs: np.ndarray, chunk: int = 2048) -> np.ndarray:
     return out
 
 
-def _nearest(ref: np.ndarray, pts: np.ndarray, k: int, chunk: int = 1024) -> np.ndarray:
-    """Indices of the k nearest `ref` points to each of `pts`."""
-    r2 = (ref ** 2).sum(1)
-    out = []
+def _d2(p: np.ndarray, r: np.ndarray) -> np.ndarray:
+    """Squared distances, pair by pair: computed the same way wherever two points meet, so a tie
+    is a tie everywhere."""
+    d = p - r
+    return (d * d).sum(-1)
+
+
+def _first_k(qi: np.ndarray, ri: np.ndarray, d2: np.ndarray, n: int, k: int):
+    """From candidate pairs, each query's k nearest by (distance, index): ((n, k) indices, (n, k)
+    squared distances), -1 / inf where a query has fewer than k."""
+    order = np.lexsort((ri, d2, qi))
+    qi, ri, d2 = qi[order], ri[order], d2[order]
+    first = np.searchsorted(qi, np.arange(n))
+    rank = np.arange(len(qi)) - first[qi]
+    take = rank < k
+    idx = np.full((n, k), -1, np.int64)
+    dist = np.full((n, k), np.inf)
+    idx[qi[take], rank[take]] = ri[take]
+    dist[qi[take], rank[take]] = d2[take]
+    return idx, dist
+
+
+def _nearest(ref: np.ndarray, pts: np.ndarray, k: int, cell: Optional[float] = None) -> np.ndarray:
+    """Indices of the k nearest `ref` points to each of `pts`, nearest first, ties by index.
+
+    A grid of cubes `cell` wide (default: about four ref points' spacing): a point's candidates are
+    the ref points in the cubes within r of its own, for r = 1, 2, 4, 8. Every ref point outside
+    those is at least r cubes away, so once its k-th nearest candidate is closer than that, they are
+    its k nearest. Points still short after r = 8 are compared with every ref point."""
     k = min(k, len(ref))
-    for s in range(0, len(pts), chunk):
-        p = pts[s:s + chunk]
-        d2 = (p ** 2).sum(1)[:, None] + r2[None, :] - 2 * p @ ref.T
-        out.append(np.argpartition(d2, k - 1, axis=1)[:, :k])
-    return np.vstack(out)
+    n = len(pts)
+    out = np.full((n, k), -1, np.int64)
+    if not n or not k:
+        return out
+    lo = ref.min(0)
+    if cell is None:
+        extent = np.maximum(ref.max(0) - lo, 1e-9)
+        area = 2 * (extent[0] * extent[1] + extent[1] * extent[2] + extent[0] * extent[2])
+        cell = 2 * float(np.sqrt(area / len(ref)))      # twice the spacing, as if over its box
+        cell = max(cell, 1e-6)
+    rc = np.floor((ref - lo) / cell).astype(np.int64)
+    pc = np.floor((pts - lo) / cell).astype(np.int64)
+    span = rc.max(0) + 1
+    shift = np.array([1, span[0] + 64, (span[0] + 64) * (span[1] + 64)], np.int64)
+
+    def key(c):
+        return (c + 32) @ shift          # +32: neighbours of a point outside the box stay apart
+
+    rkey = key(rc)
+    order = np.argsort(rkey, kind='stable')
+    rkey_sorted = rkey[order]
+    todo = np.arange(n)
+    for r in (1, 2, 4, 8):
+        if not len(todo):
+            break
+        offs = np.stack(np.meshgrid(*[np.arange(-r, r + 1)] * 3, indexing='ij'), -1).reshape(-1, 3)
+        qs, rs = [], []
+        for o in offs:
+            kq = key(pc[todo] + o)
+            s, e = np.searchsorted(rkey_sorted, kq), np.searchsorted(rkey_sorted, kq, 'right')
+            m = e - s
+            if not m.any():
+                continue
+            qs.append(np.repeat(np.arange(len(todo)), m))
+            rs.append(order[np.repeat(s, m) + np.arange(m.sum()) - np.repeat(np.cumsum(m) - m, m)])
+        if not qs:
+            continue
+        qi, ri = np.concatenate(qs), np.concatenate(rs)
+        idx, dist = _first_k(qi, ri, _d2(pts[todo][qi], ref[ri]), len(todo), k)
+        # A ref point outside the searched cubes is more than r cubes away along some axis, wherever
+        # in its own cube the point is. The margin keeps rounding at a cube's edge out of it.
+        done = dist[:, -1] < (r * cell) ** 2 * (1 - 1e-9)
+        out[todo[done]] = idx[done]
+        todo = todo[~done]
+    for s in range(0, len(todo), 64):        # the rest: every ref point
+        q = todo[s:s + 64]
+        qi = np.repeat(np.arange(len(q)), len(ref))
+        ri = np.tile(np.arange(len(ref)), len(q))
+        idx, _ = _first_k(qi, ri, _d2(pts[q][qi], ref[ri]), len(q), k)
+        out[q] = idx
+    return out
 
 
 def _smooth(values: np.ndarray, tris: np.ndarray, rounds: int) -> np.ndarray:
@@ -441,42 +575,79 @@ def _dec3n(v: np.ndarray) -> np.ndarray:
     return (c[:, 0] | (c[:, 1] << 10) | (c[:, 2] << 20) | (1 << 30)).astype(np.uint32)
 
 
+# morph.dat, as pyn.sf_morph reads and writes it: a header, the key names, then a record per
+# (vertex, key that moves it) and a start and 128-bit key marker per vertex. Read and written here
+# with numpy, a face's worth at a time; the bytes are pyn's (tests/test_hair_fit.py compares).
+_MORPH_HEADER = struct.Struct('<4sIII')        # magic, axes, vertices, keys
+_MORPH_RECORD = np.dtype([('x', '<u2'), ('y', '<u2'), ('z', '<u2'), ('color', '<u2'),
+                          ('normal', '<u4'), ('tangent', '<u4')])
+_MORPH_MAX_KEYS = 128
+
+
+def _marker_bits(markers: np.ndarray) -> np.ndarray:
+    """(n, 4) uint32 markers -> (n, 128) bool: key k is bit k%32 of word k//32."""
+    return ((markers[:, :, None] >> np.arange(32, dtype=np.uint32)) & 1).reshape(len(markers), -1).astype(bool)
+
+
 def load_keys(path: Path, num_verts: int) -> Dict[str, Key]:
     """A morph.dat as dense keys, in its file's key order."""
-    from pyn.sf_morph import MorphFile, _marker_bits
-    mf = MorphFile.from_file(str(path))
-    if mf.num_vertices != num_verts:
-        raise ValueError(f'{path}: {mf.num_vertices} vertices, the mesh has {num_verts}')
-    rec = np.array(mf.records, dtype=np.uint64).reshape(-1, 6) if mf.records else np.zeros((0, 6), np.uint64)
-    pos = rec[:, :3].astype(np.uint16).view(np.float16).astype(np.float64)
-    nrm = _udec(rec[:, 4].astype(np.uint32))
-    tan = _udec(rec[:, 5].astype(np.uint32))
-    out = {name: Key(np.zeros((num_verts, 3)), np.zeros((num_verts, 3)), np.zeros((num_verts, 3)))
-           for name in mf.morph_names}
-    for v, (start, marker) in enumerate(mf.offsets):
-        for i, k in enumerate(_marker_bits(marker)):
-            key = out[mf.morph_names[k]]
-            key.pos[v], key.normal[v], key.tangent[v] = pos[start + i], nrm[start + i], tan[start + i]
+    from pyn.sf_morph import MAGIC
+    data = Path(path).read_bytes()
+    magic, _axes, verts, nkeys = _MORPH_HEADER.unpack_from(data, 0)
+    if magic != MAGIC:
+        raise ValueError(f'{path}: not a morph.dat')
+    if verts != num_verts:
+        raise ValueError(f'{path}: {verts} vertices, the mesh has {num_verts}')
+    at, names = _MORPH_HEADER.size, []
+    for _ in range(nkeys):
+        (n,) = struct.unpack_from('<I', data, at)
+        names.append(data[at + 4:at + 4 + n].decode('utf-8'))
+        at += 4 + n
+    nrec, noff = struct.unpack_from('<II', data, at)
+    at += 8
+    rec = np.frombuffer(data, _MORPH_RECORD, nrec, at)
+    offsets = np.frombuffer(data, '<u4', noff * 5, at + nrec * _MORPH_RECORD.itemsize).reshape(noff, 5)
+    pos = np.stack([rec['x'], rec['y'], rec['z']], 1).view(np.float16).astype(np.float64)
+    nrm, tan = _udec(rec['normal'].astype(np.uint32)), _udec(rec['tangent'].astype(np.uint32))
+    bits = _marker_bits(offsets[:, 1:].astype(np.uint32))
+    # A vertex's records are its set bits in ascending order, from its start.
+    slot = offsets[:, :1].astype(np.int64) + np.cumsum(bits, 1) - 1
+    out = {}
+    for k, name in enumerate(names):
+        v = np.nonzero(bits[:, k])[0]
+        key = out[name] = Key(np.zeros((num_verts, 3)), np.zeros((num_verts, 3)), np.zeros((num_verts, 3)))
+        r = slot[v, k]
+        key.pos[v], key.normal[v], key.tangent[v] = pos[r], nrm[r], tan[r]
     return out
 
 
 def write_keys(keys: Dict[str, Key], num_verts: int) -> bytes:
     """A morph.dat of the keys, in their order. A vertex gets a record for each key that moves it."""
-    from pyn.sf_morph import MorphFile, _bits_marker
+    from pyn.sf_morph import MAGIC, NUM_AXIS
     names = list(keys)
+    if len(names) > _MORPH_MAX_KEYS:
+        raise ValueError(f'{len(names)} morph keys: a morph.dat holds {_MORPH_MAX_KEYS}')
     moved = np.stack([keys[n].moved() for n in names], 1) if names else np.zeros((num_verts, 0), bool)
-    enc = {n: (keys[n].pos.astype(np.float16).view(np.uint16), _dec3n(keys[n].normal), _dec3n(keys[n].tangent))
-           for n in names}
-    mf = MorphFile()
-    mf.num_vertices = num_verts
-    mf.morph_names = names
-    for v in range(num_verts):
-        ks = np.nonzero(moved[v])[0]
-        mf.offsets.append((len(mf.records), _bits_marker(int(k) for k in ks)))
-        for k in ks:
-            p, n, t = enc[names[k]]
-            mf.records.append((int(p[v, 0]), int(p[v, 1]), int(p[v, 2]), 0, int(n[v]), int(t[v])))
-    return mf.to_bytes()
+    v, k = np.nonzero(moved)                   # by vertex, then key: the records' order
+    rec = np.zeros(len(v), _MORPH_RECORD)
+    if names:
+        pos = np.stack([keys[n].pos.astype(np.float16).view(np.uint16) for n in names])    # (keys, verts, 3)
+        rec['x'], rec['y'], rec['z'] = pos[k, v, 0], pos[k, v, 1], pos[k, v, 2]
+        rec['normal'] = np.stack([_dec3n(keys[n].normal) for n in names])[k, v]
+        rec['tangent'] = np.stack([_dec3n(keys[n].tangent) for n in names])[k, v]
+    counts = moved.sum(1)
+    offsets = np.zeros((num_verts, 5), '<u4')
+    offsets[:, 0] = np.concatenate([[0], np.cumsum(counts)[:-1]]) if num_verts else []
+    wide = np.zeros((num_verts, _MORPH_MAX_KEYS), np.uint64)
+    wide[:, :moved.shape[1]] = moved
+    words = (wide.reshape(num_verts, 4, 32) << np.arange(32, dtype=np.uint64)).sum(2)
+    offsets[:, 1:] = words.astype('<u4')
+    out = bytearray(_MORPH_HEADER.pack(MAGIC, NUM_AXIS, num_verts, len(names)))
+    for n in names:
+        nb = n.encode('utf-8')
+        out += struct.pack('<I', len(nb)) + nb
+    out += struct.pack('<II', len(rec), num_verts)
+    return bytes(out) + rec.tobytes() + offsets.tobytes()
 
 
 @dataclass
