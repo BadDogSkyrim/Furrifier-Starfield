@@ -1,6 +1,6 @@
 """A new species from an existing one: copy the source species' own records, share the rest.
 
-    python sf_race_copy.py <Data>/FSFTools/furrify/race_copies/FSFHyena.toml --out C:/tmp/sf_hyena/out
+    python sf_races.py build <Data>/FSFTools/furrify/race_copies/FSFHyena.toml --out C:/tmp/sf_hyena/out
 
 The config (see race_copies/FSFHyena.toml) names:
   copy.records    records the new species gets its own copy of, with a new FormID. Strings are
@@ -15,13 +15,10 @@ The config (see race_copies/FSFHyena.toml) names:
 Writes the new main plugin and the new player plugin; the source player plugin is untouched. All
 plugins go through esplib, which round-trips them byte for byte.
 """
-import argparse
 import fnmatch
 import re
 import struct
-import sys
 import tomllib
-from pathlib import Path
 
 from esplib import Plugin, SubRecord
 from esplib.utils import FormID
@@ -299,33 +296,3 @@ def copy_species(main: Plugin, player: Plugin, cfg) -> dict:
 
     return {'copied': list(rw.fids), 'dropped': sorted(rw.dropped), 'new': set(rw.fids.values()),
             'shared': shared, 'player_changed': set(changed)}
-
-
-def main(argv=None):
-    from fsftools.plugin_loader import discover_data_dir
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument('config')
-    p.add_argument('--out', required=True, help='folder for the new plugins (not the game Data)')
-    p.add_argument('--data', help='game Data folder (default: found from the install)')
-    args = p.parse_args(argv)
-    cfg = load_config(args.config)
-    data = Path(args.data) if args.data else discover_data_dir()
-    out = Path(args.out)
-    if out.resolve() == data.resolve():
-        print("ERROR: --out must not be the game's Data folder; swap the plugins in yourself.")
-        return 2
-    out.mkdir(parents=True, exist_ok=True)
-    main_plugin = Plugin.load(data / cfg['plugin'])
-    player = Plugin.load(data / cfg['player_from'])
-    report = copy_species(main_plugin, player, cfg)
-    main_plugin.save(out / cfg['plugin'])
-    player.save(out / cfg['player_to'])
-    print(f"{cfg['plugin']}: {len(report['new'])} new records, {len(report['shared'])} shared records "
-          f"extended; {len(report['dropped'])} source records not carried over")
-    print(f"{cfg['player_to']}: {len(report['player_changed'])} records")
-    print(f"Written to {out}")
-    return 0
-
-
-if __name__ == '__main__':
-    sys.exit(main())

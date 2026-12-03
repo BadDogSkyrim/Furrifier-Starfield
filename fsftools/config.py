@@ -314,7 +314,7 @@ class RaceConfig:
     editorid: str
     plugin: str
     crowd_race_editorid: Optional[str] = None
-    child_race_editorid: Optional[str] = None       # made by sf_child_race
+    child_race_editorid: Optional[str] = None       # made by sf_races build
     child_skin_editorid: Optional[str] = None       # its skin, shared by the races that name it
     crowd_manifests: List[str] = field(default_factory=list)    # sf_tintbake's, one per sex
     tint_plugin: Optional[str] = None    # holds the race's tint groups; read, never a master

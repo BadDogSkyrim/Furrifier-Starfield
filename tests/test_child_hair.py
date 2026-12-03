@@ -1,6 +1,6 @@
 """The hair stage's child hairs: ChildRace's hairs fitted to the child races' head.
 
-The snapshot's FSF.esm has no child races; the fixture adds them (sf_child_race) and lays that
+The snapshot's FSF.esm has no child races; the fixture adds them (sf_races build) and lays that
 FSF.esm over the test view."""
 import re
 import subprocess

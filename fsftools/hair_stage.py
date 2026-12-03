@@ -15,7 +15,7 @@ changed; the rest keep their files. A hair's cloth moves with it (hair_fit.fit_c
 extra parts (a hair tie, beads) are fitted with it, as one, and its fitted copy names their fitted
 copies.
 
-Child races (a race TOML's child_race_editorid, made by sf_child_race) get ChildRace's hairs the
+Child races (a race TOML's child_race_editorid, made by sf_races build) get ChildRace's hairs the
 same way, from the vanilla child heads (the boy's for male, the girl's for female) to the race's
 head: <prefix>_<Sex>_Child_Hair_Bob, on <prefix>_ChildHairRaces, which lists only the child races.
 Child hairs have no morphs and child races no chargen, so they get performance keys only, and they
@@ -665,7 +665,7 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
         if cfg.child_race_editorid:
             child = plugins.get_record_by_edid('RACE', cfg.child_race_editorid)
             if child is None:
-                log(f'  {cfg.child_race_editorid} isn\'t in the load order (sf_child_race makes it): '
+                log(f'  {cfg.child_race_editorid} isn\'t in the load order (sf_races build makes it): '
                     f'no child hair for it')
         for sex, head in race_heads(plugins, race).items():
             key = (head_prefix(head), sex)

@@ -337,7 +337,7 @@ def plan_all(r: Run):
         if planned.skipped in ('human', 'no_child_race'):
             if planned.skipped == 'no_child_race' and planned.adult_race not in no_child_race:
                 print(f"  WARNING: {planned.adult_race} has no child race in the load order "
-                      f"({planned.child_race or 'none in its TOML'}; sf_child_race makes it): its children stay human")
+                      f"({planned.child_race or 'none in its TOML'}; sf_races build makes it): its children stay human")
                 no_child_race.add(planned.adult_race)
             count('HUMAN')
             r.human += 1

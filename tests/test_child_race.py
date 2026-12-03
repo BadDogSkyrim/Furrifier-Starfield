@@ -1,4 +1,4 @@
-"""sf_child_race: a child race per furry race, on the snapshot's FSF.esm and the tests' race TOMLs."""
+"""sf_races build: a child race per furry race, on the snapshot's FSF.esm and the tests' race TOMLs."""
 import struct
 import sys
 from pathlib import Path

@@ -21,7 +21,7 @@ Three rules hold throughout:
 | `editorid` | name, **required** | the race's EditorID |
 | `plugin` | name, **required** | the plugin that defines it (`FSF.esm`) |
 | `crowd_race_editorid` | name | its crowd race, if it has crowds |
-| `child_race_editorid` | name | its child race, made by `sf_child_race` (`<X>Race` → `<X>ChildRace`) |
+| `child_race_editorid` | name | its child race, made by `sf_races build` (`<X>Race` → `<X>ChildRace`) |
 | `child_skin_editorid` | name | the child race's skin, shared by the races that name it |
 | `crowd_manifests` | list of paths | sf_tintbake's `*.variants.json`, at least one per sex; a sex's several (one per UV layout) are merged. Relative to this file |
 | `tint_plugin` | path or plugin name | the player plugin holding the race's own tint lists; read, never a master. A path relative to this file, an absolute path, or a plugin name looked for in Data |

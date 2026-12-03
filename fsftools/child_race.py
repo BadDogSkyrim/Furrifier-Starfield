@@ -1,6 +1,6 @@
 """A child race for each furry race: the adult's looks, ChildRace's behaviour.
 
-    python sf_child_race.py --out C:/tmp/sf_children/out
+    python sf_races.py build --out C:/tmp/sf_children/out
 
 Vanilla has one child race, ChildRace, for every child. It's HumanRace made small (height 0.86)
 with a child's behaviour: flags, keywords, abilities, voices, properties, attacks, body part data.
@@ -75,6 +75,9 @@ def specs_from_races(races) -> List[ChildSpec]:
 
 def load_vanilla(data_dir) -> Plugin:
     from pathlib import Path
+
+    from fsftools.load_order import no_string_tables
+    no_string_tables()                # Starfield.esm is localized; its strings aren't needed here
     return Plugin.load(Path(data_dir) / VANILLA, only_signatures={'RACE', 'ARMO', 'ARMA'})
 
 

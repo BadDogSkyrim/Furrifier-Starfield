@@ -2117,7 +2117,7 @@ FACIAL_HAIR = 4                     # HDPT PNAM type
 
 
 def is_child_race(race, plugins):
-    """ChildRace, or a race with it as its Armor Race (sf_child_race makes these)."""
+    """ChildRace, or a race with it as its Armor Race (sf_races build makes these)."""
     if race.editor_id == CHILD_RACE:
         return True
     armor_race = plugins.resolve_reference(race, 'RNAM')
@@ -2153,7 +2153,7 @@ def child_pair(rep, race, plugins):
         return None
     if not is_child_race(child, plugins):
         rep.fail('child', f"{name} is named as this race's child, but its Armor Race isn't "
-                          f"ChildRace", "Rerun sf_child_race.")
+                          f"ChildRace", "Rerun sf_races build.")
         return None
     return race, child
 
@@ -2192,7 +2192,7 @@ def check_child_races(rep, race, plugins, official):
         if missing:
             rep.fail('child', f"{len(missing)} record(s) name {adult.editor_id} but not its "
                               f"child race {child.editor_id}",
-                     missing + ["Rerun sf_child_race: it adds the child race wherever the "
+                     missing + ["Rerun sf_races build: it adds the child race wherever the "
                                 "adult is named."])
         else:
             rep.ok('child', f"Everything naming {adult.editor_id} names {child.editor_id} too")

@@ -58,7 +58,7 @@ def with_kinds(plugin):
 
 
 def child_view(tmp) -> Path:
-    """game_data() with an FSF.esm that has the race TOMLs' child races (sf_child_race), laid over
+    """game_data() with an FSF.esm that has the race TOMLs' child races (sf_races build), laid over
     it in `tmp`. The snapshot's FSF.esm has none."""
     from esplib import Plugin
 

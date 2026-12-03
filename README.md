@@ -12,7 +12,7 @@ They ship with FSF (Furry Starfield), and work for any custom race. Well, theore
 | `sf_tintbake.py` | Bakes crowd-head variants. A crowd head has one texture, so the variety chargen gets from skin tones and tint layers is baked into separate textures and heads. |
 | `uv_transfer.py` | Paints part textures (head, eyes, hands...) onto a joined mesh's UV layout, as crowd heads need. Runs inside Blender to make the map, and from the command line to paint. |
 | `sf_texconv.py` | Converts PNG texture sets to DDS the way vanilla stores each kind. |
-| `sf_race_copy.py` | Makes a new species from an existing one: copies its own records, shares the rest. |
+| `sf_races.py` | Builds the races into FSF.esm: a new species copied from an existing one (its own records copied, the rest shared), then every child race. |
 
 ## Installing
 
@@ -29,7 +29,7 @@ A race's data ships with its mod, under `Data\FSFTools`:
 FSFTools\
   furrify\scheme.toml          which NPCs become which race
   furrify\races\<Race>.toml    each race: tones, tint layers, breeds, morph ranges, crowd manifests
-  furrify\race_copies\         race_copy configurations
+  furrify\race_copies\         species copies, for sf_races build
   crowd\<race>\                sf_tintbake recipes, UV maps, paint scripts and variant manifests
 ```
 
