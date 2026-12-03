@@ -30,6 +30,7 @@ FSFTools\
   furrify\scheme.toml          which NPCs become which race
   furrify\races\<Race>.toml    each race: tones, tint layers, breeds, morph ranges, crowd manifests
   furrify\race_copies\         species copies, for sf_races build
+  furrify\fit_heads\           stand-in heads for the hair fit (fit_heads.toml): the child heads with HideEar
   crowd\<race>\                sf_tintbake recipes, UV maps, paint scripts and variant manifests
 ```
 

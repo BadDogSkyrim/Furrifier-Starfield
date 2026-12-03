@@ -1,0 +1,16 @@
+# Stand-in heads for the hair fit (sf_furrify --hair). A head part named here is fitted from these
+# files instead of the game's: the same head, with what the game's lacks. Vanilla's child heads have
+# no HideEar key, so the hair over a child's ears was fitted as if the ears stuck out.
+#
+# [<head part EditorID>]
+# nif = "..."             the head; its meshes are looked for in Geometries here, then the game's
+# performance = "..."     the folder holding its performance morph.dat (chargen = "..." likewise)
+# Paths are relative to this folder. Changing a file refits the hairs fitted to it.
+
+[Human_Child_Head_Boy]
+nif = "ChildHeadBoy_NoEar.nif"
+performance = "morphs/head_boy/performance"
+
+[Human_Child_Head_Girl]
+nif = "ChildHeadGirl_NoEar.nif"
+performance = "morphs/head_girl/performance"

@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fsftools.hair_stage import CHARGEN_LISTS, child_edid, race_list_edid  # noqa: E402
 from fsftools.records import FLAG_EXTRA_PART, FLAG_FEMALE, FLAG_MALE  # noqa: E402
 from tests import tt  # noqa: E402
-from tests.fsfdata import BUILTIN, RACES, SCHEME, child_view, game_data, with_kinds  # noqa: E402
+from tests.fsfdata import BUILTIN, FIT_HEADS, RACES, SCHEME, child_view, game_data, with_kinds  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CHILDREN = ['FSFFoxChildRace', 'FSFHyenaChildRace']
@@ -49,7 +49,7 @@ def races_with(tmp: Path, include):
 def hair_only(data: Path, out: Path, races: Path, *extra):
     cmd = [sys.executable, str(ROOT / 'sf_furrify.py'), '--data', str(data), '--plugin', 'FSF.esm',
            '--out', str(out), '--scheme', str(SCHEME), '--builtin', str(BUILTIN), '--races', str(races),
-           '--assets', tt.SF_ASSETS, '--only', 'NoSuchNPC', '--hair-only', *extra]
+           '--fit-heads', str(FIT_HEADS), '--assets', tt.SF_ASSETS, '--only', 'NoSuchNPC', '--hair-only', *extra]
     proc = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     return proc.stdout
@@ -82,6 +82,47 @@ def test_child_hairs_are_fitted_once_per_sex(fitted):
     assert '4 refitted' in log, log          # two hairs per sex; the tie comes with the ponytail
     _, recs = records(out / 'FSFHair.esm')
     assert {e for s, e in recs if s == 'HDPT'} == set(FITTED)
+
+
+def test_child_hairs_fit_to_the_hideear_stand_ins(fitted):
+    """Vanilla's child heads have no HideEar key; the fit_heads stand-ins (Bad Dog's, 2026-12-03)
+    do, so the hair over a child's ears is fitted with the ears folded, as an adult's is."""
+    _, _, _, log = fitted
+    assert 'Human_Child_Head_Boy: fitted as ChildHeadBoy_NoEar.nif' in log, log
+    assert 'Human_Child_Head_Girl: fitted as ChildHeadGirl_NoEar.nif' in log, log
+    assert 'has no HideEar key' not in log, log
+
+
+def test_a_stand_in_head_has_its_hideear_and_its_own_digest():
+    """The stand-in's ears are what its HideEar moves, its morph folders are still the game head's
+    (the fitted hairs are named by them), and its digest isn't the game head's: switching to it, or
+    re-exporting it, refits."""
+    from pathlib import Path
+    from fsftools.hair_stage import Assets, load_fit_heads, load_head, section_heads
+    from fsftools.load_order import load_plugins
+    data = game_data()
+    plugins = load_plugins(data, ['Starfield.esm'])
+    files = Assets(data, Path(tt.SF_ASSETS))
+    girl = section_heads(plugins, plugins.get_record_by_edid('RACE', 'ChildRace'))['FEMALE']
+    said = []
+    plain = load_head(plugins, files, girl, said.append, ('performance',))
+    stand_in = load_head(plugins, files, girl, said.append, ('performance',),
+                         load_fit_heads(FIT_HEADS)['Human_Child_Head_Girl'])
+    assert not plain.ears.any() and any('no HideEar' in s for s in said)
+    assert stand_in.ears.sum() == 1007
+    assert stand_in.morph_dirs == plain.morph_dirs
+    assert stand_in.digest != plain.digest
+
+
+def test_a_fit_heads_mistake_is_one_error(tmp_path):
+    import pytest
+    from fsftools.errors import FurrifyError
+    from fsftools.hair_stage import load_fit_heads
+    assert load_fit_heads(tmp_path) == {}, 'no fit_heads.toml: no stand-ins'
+    (tmp_path / 'fit_heads.toml').write_text('[Head]\nnif = "Gone.nif"\nperformace = "x"\n', encoding='utf-8')
+    with pytest.raises(FurrifyError) as e:
+        load_fit_heads(tmp_path)
+    assert 'Gone.nif' in str(e.value) and 'performace' in str(e.value)
 
 
 def test_child_hairs_list_only_the_child_races(fitted):

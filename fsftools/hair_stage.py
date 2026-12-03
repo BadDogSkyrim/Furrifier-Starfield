@@ -264,24 +264,107 @@ def _digest(*parts) -> str:
     return h.hexdigest()
 
 
-def load_head(plugins, assets: Assets, hdpt, log=print, kinds=tuple(MORPH_SUBS)) -> HeadShape:
+FIT_HEADS = 'fit_heads.toml'
+
+
+@dataclass
+class FitHead:
+    """A stand-in for a head part in the hair fit (fit_heads.toml): the same head, with what the
+    game's lacks. Vanilla's child heads have no HideEar key, so hair over a child's ears was fitted
+    as if they stuck out (2026-12-02)."""
+    edid: str                        # the head part it stands in for
+    nif: Path
+    morphs: Dict[str, Path]          # kind -> the folder holding its morph.dat
+    folder: Path                     # the fit_heads folder: its own meshes are in Geometries there
+
+    def mesh(self, name: str, assets: Assets) -> Path:
+        own = self.folder / 'Geometries' / (name.replace('\\', '/') + '.mesh')
+        return own if own.exists() else assets.mesh(name)
+
+    def files(self, assets: Assets) -> List[Path]:
+        """Every file it's made of, for digests: a new export refits what was fitted to it."""
+        meshes = [self.mesh(n, assets) for n in hair_fit.nif_mesh_names(self.nif.read_bytes())]
+        return [self.nif] + meshes + [self.morphs[k] / 'morph.dat' for k in sorted(self.morphs)]
+
+
+def load_fit_heads(folder) -> Dict[str, FitHead]:
+    """{head part EditorID: its stand-in} from <folder>/fit_heads.toml; none without one.
+
+        [Human_Child_Head_Girl]
+        nif = "ChildHeadGirl_NoEar.nif"              # paths relative to the folder
+        performance = "morphs/head_girl/performance"   # the folder holding its morph.dat
+        chargen = "..."                               # likewise, if it has chargen morphs
+
+    The nif's meshes are looked for in the folder's Geometries, then the game's."""
+    import tomllib
+    from fsftools.errors import FurrifyError
+    folder = Path(folder) if folder else None
+    if folder is None or not (folder / FIT_HEADS).is_file():
+        return {}
+    path = folder / FIT_HEADS
+    try:
+        raw = tomllib.loads(path.read_text(encoding='utf-8'))
+    except tomllib.TOMLDecodeError as e:
+        raise FurrifyError(f'{path}: {e}') from None
+    out, problems = {}, []
+    for edid, table in raw.items():
+        if not isinstance(table, dict):
+            problems.append(f'{edid} = {table!r}: each head is a [table]')
+            continue
+        unknown = sorted(set(table) - {'nif', *MORPH_SUBS})
+        if unknown:
+            problems.append(f'[{edid}]: unknown {", ".join(unknown)}; it has nif, {", ".join(MORPH_SUBS)}')
+        if 'nif' not in table:
+            problems.append(f'[{edid}]: no nif')
+            continue
+        head = FitHead(edid, folder / table['nif'],
+                       {k: folder / table[k] for k in MORPH_SUBS if k in table}, folder)
+        for p in [head.nif] + [d / 'morph.dat' for d in head.morphs.values()]:
+            if not p.is_file():
+                problems.append(f'[{edid}]: {p} isn\'t there')
+        out[edid] = head
+    if problems:
+        raise FurrifyError(f'{path}:\n  ' + '\n  '.join(problems))
+    return out
+
+
+def load_head(plugins, assets: Assets, hdpt, log=print, kinds=tuple(MORPH_SUBS),
+              stand_in: Optional[FitHead] = None) -> HeadShape:
     """A head in C_Head space with its HideEar performance key applied, and its morphs. `kinds`:
-    the morphs it must have (a child's head has performance morphs only)."""
-    shape = assets.shape(records.text(hdpt.get_subrecord('MODL')))
-    keys, dirs, _ = load_part_keys(plugins, assets, hdpt, len(shape.positions))
-    missing = [k for k in kinds if k not in dirs]
+    the morphs it must have (a child's head has performance morphs only). `stand_in` (FitHead):
+    its shape and morphs come from there instead of the game's files; the morph folders the fitted
+    hairs are named by are still the head part's."""
+    if stand_in is None:
+        shape = assets.shape(records.text(hdpt.get_subrecord('MODL')))
+        keys, dirs, _ = load_part_keys(plugins, assets, hdpt, len(shape.positions))
+        files = part_files(plugins, assets, hdpt)
+        have = dirs
+    else:
+        shape = hair_fit.load_shape(stand_in.nif, lambda name: stand_in.mesh(name, assets))
+        mrph = _mrph(plugins, hdpt)
+        dirs = {k: records.text(mrph.get_subrecord(sig)) for k, sig in MORPH_SUBS.items()
+                if mrph is not None and mrph.get_subrecord(sig) is not None}
+        keys = {k: {} for k in MORPH_SUBS}
+        for kind, folder in stand_in.morphs.items():
+            keys[kind] = hair_fit.load_keys(folder / 'morph.dat', len(shape.positions))
+        files = ['fit_heads', *stand_in.files(assets)]
+        have = stand_in.morphs
+    missing = [k for k in kinds if k not in have]
     if missing:
-        raise ValueError(f'{hdpt.editor_id}: no {"/".join(missing)} morphs')
+        where = f' (its stand-in in {FIT_HEADS})' if stand_in is not None else ''
+        raise ValueError(f'{hdpt.editor_id}{where}: no {"/".join(missing)} morphs')
     hide = keys['performance'].get(HIDE_EAR)
     if hide is None:
-        log(f'  WARNING: {hdpt.editor_id} has no {HIDE_EAR} key; fitting with the ears out')
+        log(f'  WARNING: {hdpt.editor_id} has no {HIDE_EAR} key; fitting with the ears out. A stand-in '
+            f'head with one can go in furrify/fit_heads ({FIT_HEADS})')
         ears = np.zeros(len(shape.positions), bool)
         key = None
     else:
         ears = hide.moved()
-        key = _load_morphs(assets.find(Path(dirs['performance']) / 'morph.dat')).get(HIDE_EAR)
-    return HeadShape(shape, hair_fit.head_in_bone_space(shape, key), keys, dirs, ears,
-                     _digest(*part_files(plugins, assets, hdpt)))
+        performance = stand_in.morphs['performance'] if stand_in is not None else \
+            assets.find(Path(dirs['performance']))
+        key = _load_morphs(Path(performance) / 'morph.dat').get(HIDE_EAR)
+    return HeadShape(shape, hair_fit.head_in_bone_space(shape, key), keys, dirs, ears, _digest(*files))
 
 
 @dataclass
@@ -642,9 +725,13 @@ def _manifest(plugin_name: str) -> Path:
 
 def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_PLUGIN,
         assets: Optional[Path] = None, ears_move_hair: bool = True, dry_run: bool = False,
-        strings_for=None, log=print, verbose: bool = False) -> Optional[Path]:
+        strings_for=None, log=print, verbose: bool = False, fit_heads: Optional[Path] = None) -> Optional[Path]:
     """Fit hair for the races (RaceConfigs) into out_dir and write the hair plugin there.
-    Returns the plugin's path, or None if no race takes any hair (or on a dry run)."""
+    Returns the plugin's path, or None if no race takes any hair (or on a dry run). `fit_heads`:
+    the folder of stand-in heads (load_fit_heads), if any."""
+    stand_ins = load_fit_heads(fit_heads)
+    for edid, head in sorted(stand_ins.items()):
+        log(f'  {edid}: fitted as {head.nif.name} ({FIT_HEADS})')
     from fsftools.progress import Progress
     out_dir = Path(out_dir)
     files = Assets(data_dir, assets)
@@ -708,8 +795,8 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
         if not candidates:
             into.setdefault(prefix, [all_races, []])
             continue
-        source = load_head(plugins, files, source_head, log, kinds)
-        target = load_head(plugins, files, head, log)
+        source = load_head(plugins, files, source_head, log, kinds, stand_ins.get(source_head.editor_id))
+        target = load_head(plugins, files, head, log, stand_in=stand_ins.get(head.editor_id))
         fitted = []
         with Progress(f'Fitting {prefix} {sex} {what}', len(candidates)) as bar:
             for hdpt, takers in candidates:

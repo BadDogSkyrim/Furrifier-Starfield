@@ -12,6 +12,7 @@ DATA = ROOT / 'tests' / 'fixtures'
 SCHEME = DATA / 'furrify' / 'scheme.toml'
 RACES = DATA / 'furrify' / 'races'
 RACE_COPIES = DATA / 'furrify' / 'race_copies'
+FIT_HEADS = DATA / 'furrify' / 'fit_heads'          # Bad Dog's HideEar child heads (2026-12-03)
 SNAPSHOT = DATA / 'fsf'
 # The tests' own plugin of test NPCs (make_test_plugin.py), linked into the view beside the snapshot.
 TEST_PLUGIN = DATA / 'fsftest' / 'FSFTest.esm'

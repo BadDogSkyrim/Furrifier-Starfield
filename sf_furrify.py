@@ -103,6 +103,9 @@ def parse_args(argv=None):
     p.add_argument('--assets', type=Path, metavar='DIR',
                    help='Unpacked vanilla assets, laid out like Data: the FaceGen bake reads vanilla '
                         'parts (a kept hair) from here when they aren\'t loose in Data')
+    p.add_argument('--fit-heads', type=Path, metavar='DIR',
+                   help="Stand-in heads for the hair fit, with a fit_heads.toml. Default: fit_heads "
+                        "beside the races folder, if it's there")
     p.add_argument('--dry-run', action='store_true',
                    help='Classify and assign but do not write the plugin')
     p.add_argument('--show', action='append', default=[], metavar='EDITORID',
@@ -289,7 +292,8 @@ def fit_hair(r: Run) -> bool:
     print("\nFitting hair:")
     hair_plugin = hair_stage.run(r.plugins, r.data_dir, list(r.races.values()), r.out_dir, assets=args.assets,
                                  ears_move_hair=not args.ears_fixed, dry_run=args.dry_run,
-                                 verbose=args.verbose)
+                                 verbose=args.verbose,
+                                 fit_heads=args.fit_heads or Path(args.races).parent / 'fit_heads')
     if r.crowds and r.crowds.races:
         from fsftools import crowd_hair as crowd_hair_stage
         r.crowd_hair = crowd_hair_stage.fit(r.plugins, r.order, r.data_dir, r.crowds, r.races, r.out_dir,
