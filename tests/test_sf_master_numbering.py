@@ -21,7 +21,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from tests import tt  # noqa: E402
-from tests.fsfdata import BUILTIN, game_data  # noqa: E402
+from tests.fsfdata import BUILTIN, PLUGINS_TXT, game_data  # noqa: E402
 from tests.test_crowd_hair import ARMORS, FOX, races_taking  # noqa: E402
 from tests.test_crowds import scheme  # noqa: E402
 
@@ -86,12 +86,13 @@ def output(tmp_path_factory):
     work = tmp_path_factory.mktemp('numbering')
     races = races_taking(work, ARMORS)
     (work / 'scheme.toml').write_text(scheme((FOX, 100)), encoding='utf-8')
-    # The full load order (no --plugin), for the DLC. Named FSFNPC.esm so the tool leaves any active
+    # The tests' full load order (no --plugin), for the DLC. Named FSFNPC.esm so the tool leaves any active
     # copy of itself out of the load order.
     out = work / 'mod' / 'FSFNPC.esm'
     cmd = [sys.executable, str(ROOT / 'sf_furrify.py'), '--data', str(game_data()),
            '--out', str(out), '--scheme', str(work / 'scheme.toml'), '--builtin', str(BUILTIN),
            '--races', str(races), '--only', HAIR_NPC, '--only', DLC_NPC, '--crowd-test', '--hair',
+           '--plugins-txt', str(PLUGINS_TXT),
            '--assets', tt.SF_ASSETS]
     run = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
     assert run.returncode == 0, run.stdout + run.stderr

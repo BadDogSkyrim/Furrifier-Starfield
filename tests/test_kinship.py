@@ -11,7 +11,7 @@ from fsftools.config import SchemeConfig, load_builtin, load_races  # noqa: E402
 from fsftools.kinship import (KinConfig, Kinship, Person, copy_groups, name_words,  # noqa: E402
                               stem_parent, surname)
 from fsftools.probability import RaceAssigner  # noqa: E402
-from tests.fsfdata import BUILTIN, RACES, game_data  # noqa: E402
+from tests.fsfdata import BUILTIN, RACES, game_data, game_order  # noqa: E402
 
 FOX, HYENA = 'FSFFoxRace', 'FSFHyenaRace'
 CFG = KinConfig(role_words={'Security', 'Captain', 'Resident'}, not_family={'Spacer King'},
@@ -110,9 +110,9 @@ def test_different_vanilla_beards_get_different_furry_ones():
 def game():
     from fsftools.classify import Classifier
     from fsftools.kinship import collect_people
-    from fsftools.load_order import active_order, load_plugins
+    from fsftools.load_order import load_plugins
     data = game_data()
-    order = [n for n in active_order(data) if not n.lower().startswith('fsf')]
+    order = [n for n in game_order() if not n.lower().startswith('fsf')]
     plugins = load_plugins(data, order)
     builtin = load_builtin(BUILTIN)
     people, _ = collect_people(plugins, order, Classifier(builtin.rules), data)

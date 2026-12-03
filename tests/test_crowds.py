@@ -9,12 +9,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-from fsfdata import BUILTIN, RACES, child_view, game_data, with_kinds  # noqa: E402
+from fsfdata import BUILTIN, RACES, child_view, game_data, game_order, with_kinds  # noqa: E402
 sys.path.insert(0, str(ROOT))
 from fsftools.config import BreedDef, RaceConfig, SchemeConfig  # noqa: E402
 from fsftools.crowd_builder import (NO_MODEL, CrowdError, check_beard_colors, check_beard_models,  # noqa: E402
                                     crowd_plan, set_sex_models, whole_shares, write_test_batch)
-from fsftools.load_order import active_order, load_plugins, order_for_plugin  # noqa: E402
+from fsftools.load_order import load_plugins, order_for_plugin  # noqa: E402
 
 OUTFITS = 39
 PAIRINGS = 15
@@ -467,7 +467,7 @@ def test_the_full_order_has_every_official_master():
     wrong plugin's records. A missing master's overrides also wouldn't be seen."""
     import sf_racecheck
     data = game_data()
-    order = active_order(data)
+    order = game_order()
     present = [m for m in sf_racecheck.OFFICIAL_MASTERS if (data / m).exists()]
     assert present == [m for m in order if m in present]
 

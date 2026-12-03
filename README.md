@@ -55,10 +55,16 @@ blender --background --python tests/blender/run_blender_tests.py      # uv_trans
 
 The tests never read the live mod. They keep their own race and scheme files in `tests/fixtures`,
 and a snapshot of FSF (`tests/fixtures/fsf`: its plugins and the files the tests use), read through
-an `--overlay` view of the game's Data that hides the deployed FSF. Vanilla is read live: Starfield's
-plugins and the unpacked assets (`C:\Modding\Starfield\00StarfieldAssets`). The Blender tests need a
-PyNifly source checkout for its test harness.
+an `--overlay` view of the game's Data that hides the deployed FSF and the furrifier's own deployed
+output (FSF_test, FSF_Gameplay). Their load order is `tests/fixtures/Plugins.txt`, never the game's.
+Vanilla is read live: Starfield's plugins and the unpacked assets
+(`C:\Modding\Starfield\00StarfieldAssets`). The Blender tests need a PyNifly source checkout for its
+test harness.
+
+A full run stops at once if Vortex has the gameplay profile deployed (FSF_Gameplay): switch to the
+test profile, or run `--fast`.
 
 Refreshing the snapshot (`tests/make_snapshot.py`) is expected to break some tests: each is either
 too specific or a real bug. The CK's FaceGen references must be re-baked from the same FSF:
-`tests/fixtures/ck_bake/README.txt`.
+`tests/fixtures/ck_bake/README.txt`. The crowd manifests and their nifs are cut down from the FSF
+mod's current bake by `tests/make_crowd_fixture.py`: rerun it when the tests should follow a rebake.

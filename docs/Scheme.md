@@ -88,7 +88,7 @@ log = "C:/Modding/Starfield/Mods/FSF_test/furrify.log"
 | Setting | Kind | The flag |
 |---|---|---|
 | `keep_hair`, `hair`, `facegen`, `crowd_skeleton`, `crowd_test`, `ears_fixed`, `verbose` | true or false | `--keep-hair`, `--hair`... |
-| `out`, `assets`, `log` | path | `--out`, `--assets`, `--log` |
+| `out`, `assets`, `log`, `plugins_txt` | path | `--out`, `--assets`, `--log`, `--plugins-txt` |
 
 A flag on the command line wins, and each switch has a `--no-` form to turn off one `[run]`
 turns on: `--no-facegen`. A relative path is relative to the scheme as the furrifier reads it,

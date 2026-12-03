@@ -1,7 +1,8 @@
 """NPCs whose winning record is in a DLC or a mod: their FormIDs have to be rewritten for our plugin.
 
 A FormID's top byte indexes the master list of the file it's in, and those lists differ. The real
-ones run the CLI on the active load order, so they need the DLCs they name to be active.
+ones run the CLI on the tests' load order (fixtures/Plugins.txt), so they need the DLCs they name
+to be installed.
 """
 import struct
 import subprocess
@@ -11,10 +12,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-from fsfdata import BUILTIN, RACES, SCHEME, game_data  # noqa: E402
+from fsfdata import BUILTIN, PLUGINS_TXT, RACES, SCHEME, game_data, game_order  # noqa: E402
 sys.path.insert(0, str(ROOT))
 from fsftools.formid_remap import Remapper, defining_plugin, remap_npc  # noqa: E402
-from fsftools.load_order import active_order  # noqa: E402
 from fsftools.string_table import load_all_string_tables  # noqa: E402
 
 NPCS = ['UC_NA_Muria', 'UC_CY_TrackersAllianceAgent', 'SFBGS001_LvlVaruun_BECrew_Crew',
@@ -254,7 +254,7 @@ class FullGame:
 @pytest.fixture(scope='module')
 def game():
     data = game_data()
-    return FullGame(data, [n for n in active_order(data) if n.lower() != 'fsfnpc.esm'])
+    return FullGame(data, [n for n in game_order() if n.lower() != 'fsfnpc.esm'])
 
 
 @pytest.fixture(scope='module')
@@ -262,7 +262,7 @@ def built(tmp_path_factory):
     """Named FSFNPC.esm so the tool leaves any active copy of itself out of the load order."""
     out = tmp_path_factory.mktemp('remap') / 'FSFNPC.esm'
     cmd = [sys.executable, str(ROOT / 'sf_furrify.py'), '--data', str(game_data()), '--out', str(out), '--scheme', str(SCHEME),
-           '--builtin', str(BUILTIN), '--races', str(RACES)]
+           '--builtin', str(BUILTIN), '--races', str(RACES), '--plugins-txt', str(PLUGINS_TXT)]
     for name in NPCS:
         cmd += ['--only', name]
     proc = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)

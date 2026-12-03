@@ -1,0 +1,7 @@
+# The tests' own active load order (fsfdata.PLUGINS_TXT), in place of the game's, which changes with
+# the Vortex profile. Starfield.esm, the official masters and the Creation Club list come first, as
+# the game loads them.
+*FSF.esm
+*FSFPlayer_FOX.esm
+*FSFPlayer_HYENA.esm
+*FSFTest.esm

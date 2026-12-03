@@ -68,6 +68,8 @@ def parse_args(argv=None):
                    help=f'Directory of per-race TOML definitions. Default: Data\\{TOOLS_DATA}\\races')
     p.add_argument('--plugin', type=str, default=None,
                    help='Load order from this plugin + masters (default: full active order)')
+    p.add_argument('--plugins-txt', type=Path, default=None,
+                   help="The active load order from this Plugins.txt (default: the game's)")
     p.add_argument('--data', type=Path, default=None,
                    help='Game Data directory (default: auto-discover)')
     p.add_argument('--overlay', type=Path, metavar='DIR',
@@ -203,7 +205,7 @@ def run(args):
     if args.plugin:
         order = order_for_plugin(data_dir, args.plugin)
     else:
-        order = active_order(data_dir)
+        order = active_order(data_dir, args.plugins_txt)
     # Our own previous output must not count as an override: its NPCs are no longer human.
     order = [n for n in order if n.lower() != out_name.lower()]
     if crowds and crowds.races and RETIRED_PLUGIN.lower() in (n.lower() for n in order):
@@ -478,7 +480,7 @@ def run(args):
         # The game reads bat files from its own folder; a plugin written elsewhere is a test.
         folder = data_dir.parent if out_path.parent == data_dir else out_path.parent
         lines = write_test_batch(folder / 'fsfnpc_crowd.txt', out_path.name, test_npcs, data_dir,
-                                 active_order(data_dir))
+                                 active_order(data_dir, args.plugins_txt))
         print(f"Test NPCs: bat fsfnpc_crowd ({folder / 'fsfnpc_crowd.txt'}): {lines[0]} ...")
 
     if args.facegen:
@@ -501,7 +503,7 @@ def run(args):
 
 # [run] in the scheme: the flags a usual run takes. Paths are relative to the scheme. What finds
 # the scheme itself (--data, --overlay, --scheme, --races, --plugin) can't be in it.
-RUN_PATHS = ('out', 'assets', 'log')
+RUN_PATHS = ('out', 'assets', 'log', 'plugins_txt')
 RUN_SWITCHES = ('keep_hair', 'hair', 'facegen', 'crowd_skeleton', 'crowd_test', 'ears_fixed', 'verbose')
 
 

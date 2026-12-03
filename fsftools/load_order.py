@@ -84,10 +84,10 @@ def active_order(data, plugins_txt=None, ccc_file=None) -> List[str]:
     then the entries Plugins.txt marks active ('*'), in its order. Only plugins that are in `data`
     (Starfield.esm aside), each once. `plugins_txt` and `ccc_file` default to the installed game's;
     ccc_file='' means none."""
-    if plugins_txt is None:
-        plugins_txt, game_ccc = _game_files()
-        if ccc_file is None:
-            ccc_file = game_ccc
+    if plugins_txt is None or ccc_file is None:
+        game_txt, game_ccc = _game_files()
+        plugins_txt = game_txt if plugins_txt is None else plugins_txt
+        ccc_file = game_ccc if ccc_file is None else ccc_file
     if plugins_txt is None or not os.path.exists(plugins_txt):
         raise FileNotFoundError(f"Starfield's Plugins.txt was not found ({plugins_txt}); name a plugin instead")
 

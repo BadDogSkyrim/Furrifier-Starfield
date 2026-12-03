@@ -16,6 +16,8 @@ SNAPSHOT = DATA / 'fsf'
 # The tests' own plugin of test NPCs (make_test_plugin.py), linked into the view beside the snapshot.
 TEST_PLUGIN = DATA / 'fsftest' / 'FSFTest.esm'
 VIEW = ROOT / 'tests' / 'out' / 'data_view'
+# The tests' active load order: pass it as --plugins-txt to a run without --plugin.
+PLUGINS_TXT = DATA / 'Plugins.txt'
 
 _view = []
 
@@ -36,6 +38,12 @@ def game_data() -> Path:
                 os.link(TEST_PLUGIN, linked)
         _view.append(view)
     return _view[0]
+
+
+def game_order() -> list:
+    """The tests' active load order over game_data(): the game's own plugins, then PLUGINS_TXT's."""
+    from fsftools.load_order import active_order
+    return active_order(game_data(), PLUGINS_TXT)
 
 
 def with_kinds(plugin):
