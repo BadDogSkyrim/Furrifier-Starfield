@@ -295,6 +295,9 @@ def test_children_get_the_child_race_and_their_fitted_hair(furrified):
         parts = {part(int.from_bytes(bytes(s.data), 'little')) for s in npc.get_subrecords('PNAM')}
         assert hair in parts, (kid, parts)
         assert CHILD_HEAD in parts and not {'FSFCanine_Male_Head', 'FSFCanine_Female_Head'} & parts, parts
+        # The race TOML's extra parts (the adult tongue) are an adult's: a child's tongue is an
+        # extra part of its own mouth, on the child race.
+        assert not {'FSFCanine_Male_Tongue', 'FSFCanine_Female_Tongue'} & parts, parts
         assert not any('Beard' in (p or '') or 'Ruff' in (p or '') for p in parts), parts
         assert not {s.signature for s in npc.subrecords} & {'FMRI', 'FMRG', 'BMPN'}, kid
     assert 'UC_NA_BobbyKatz -> FSFFoxChild (surname:Katz)' in log

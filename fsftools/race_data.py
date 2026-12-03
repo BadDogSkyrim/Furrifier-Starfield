@@ -170,7 +170,8 @@ class RaceAppearance:
 
     def _load_child_parts(self, plugins):
         """The child race's parts for each sex, by its male and female head sections (a child's
-        head serves boys and girls, so its sex flags don't say), plus the TOML's extra parts.
+        head serves boys and girls, so its sex flags don't say). Not the TOML's extra parts: those
+        are the adult's (its tongue); a child's tongue is an extra part of its own mouth.
         None if the race has no child race in the load order."""
         edid = self.cfg.child_race_editorid
         child = plugins.get_record_by_edid('RACE', edid) if edid else None
@@ -186,9 +187,6 @@ class RaceAppearance:
                     self.problems.append(f"{edid} HEAD {sr.data.hex()} does not resolve")
                 else:
                     parts[sex].append(hdpt)
-        for sex in parts:
-            parts[sex] += [p for p in self.base_parts[sex] if p not in parts[sex]
-                           and p.editor_id in self.cfg.extra_parts_for(sex)]
         return parts
 
     def _load_facial_hair(self, plugins):
