@@ -2221,6 +2221,20 @@ def check_child_heads(rep, data, adult, child, plugins):
     performance morphs are there, with HideEar (the hair fit folds the ears with it) and, where
     vanilla's child head is loose to compare, vanilla's key names (the game plays them by name)."""
     adult_faces, faces = section_faces(adult, plugins), section_faces(child, plugins)
+    flagged = []
+    adults = {p.editor_id for p in (plugins.resolve_form_id(sr.get_form_id(), adult.plugin)
+                                    for sr in adult.get_subrecords('HEAD')) if p is not None}
+    for sr in child.get_subrecords('HEAD'):          # the child's own parts; the adult's are its business
+        part = plugins.resolve_form_id(sr.get_form_id(), child.plugin)
+        flags = part.get_subrecord('DATA') if part is not None else None
+        if flags is not None and bytes(flags.data)[:1] and bytes(flags.data)[0] & 0x06 \
+                and part.editor_id not in flagged and part.editor_id not in adults:
+            flagged.append(part.editor_id)
+    if flagged:
+        rep.warn('child', f"{child.editor_id}: {len(flagged)} head part(s) flagged male or female",
+                 flagged + ["Vanilla's child parts carry no sex flags: the race's head section says "
+                            "the sex. A child head flagged male+female doesn't show in the CK "
+                            "(found 2026-12-03). Clear the flags."])
     for head in {id(h): h for h in faces.values()}.values():
         sexes = '/'.join(s for s, h in faces.items() if h is head)
         who = f"{child.editor_id} {sexes} head {head.editor_id}"

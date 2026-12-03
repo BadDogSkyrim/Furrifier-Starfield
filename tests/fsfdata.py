@@ -108,7 +108,8 @@ def child_view(tmp, own_head: bool = False) -> Path:
         mrph.get_subrecord('TMPP').data = CHILD_HEAD_MORPHS.encode() + b'\0'
         head = new('FSFCanine_Male_Head', CHILD_HEAD)
         head.get_subrecord('MODL').data = CHILD_HEAD_NIF.encode() + b'\0'
-        head.get_subrecord('DATA').data = bytes([bytes(head.get_subrecord('DATA').data)[0] | FLAG_MALE | FLAG_FEMALE])
+        # No sex flags, as vanilla's child parts: flagged male+female, the CK doesn't show it.
+        head.get_subrecord('DATA').data = bytes([bytes(head.get_subrecord('DATA').data)[0] & ~(FLAG_MALE | FLAG_FEMALE)])
         head.get_subrecord('RNAM').data = u32(races)
         head.get_subrecord('MNAM').data = u32(mrph)
         fsf.header.next_object_id = next_id

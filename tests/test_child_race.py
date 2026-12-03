@@ -376,6 +376,15 @@ def test_racecheck_passes_a_childs_own_head(tmp_path):
     assert any(m.startswith("FSFHyenaChildRace male head FSFCanine_Male_Head: the adult's head") for m in info), info
 
 
+def test_racecheck_warns_of_a_child_head_flagged_male_or_female(tmp_path):
+    """Bad Dog, 12-03: a child head flagged male+female doesn't show in the CK."""
+    def edit(fsf):
+        head = _rec(fsf, 'FSFFoxChild_Head')
+        head.get_subrecord('DATA').data = bytes([bytes(head.get_subrecord('DATA').data)[0] | 0x06])
+    rc, rep = _own_head_check(tmp_path, edit)
+    assert _said(rep, rc.WARN, 'child') == ['FSFFoxChildRace: 1 head part(s) flagged male or female']
+
+
 def test_racecheck_reports_a_child_head_whose_race_list_leaves_the_child_out(tmp_path):
     def edit(fsf):
         lst = _rec(fsf, 'FSFFoxChildHeadRaces')
