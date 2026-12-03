@@ -986,3 +986,18 @@ def TEST_SF_TINTBAKE_MATERIAL():
         assert False, "an ambiguous colour slot must be refused"
     except B.RecipeError:
         pass
+
+
+def TEST_SF_TINTBAKE_LIMIT_KEEPS_THE_MANIFEST():
+    """`--limit N` bakes part of the set for a test: its manifest gets its own name, so the race's
+    manifest (the whole set) isn't overwritten with N variants."""
+    import sf_tintbake
+    B = _tintbake()
+    calls = []
+    with _standing_in(sf_tintbake, {
+            'load_recipe': lambda path, out=None: B.Recipe(name='CrowdHead_fox_male', limit=40),
+            'bake': lambda r, force=False, dry_run=False, manifest=None: calls.append((r.limit, manifest))}):
+        for argv in (['bake', 'r.toml'], ['bake', 'r.toml', '--limit', '40'], ['bake', 'r.toml', '--limit', '5']):
+            assert TT.is_eq(sf_tintbake.main(argv), 0, f"{argv} runs")
+    assert TT.is_eq(calls, [(40, None), (40, None), (5, 'CrowdHead_fox_male.limit5.variants.json')],
+                    "only a different limit writes elsewhere")

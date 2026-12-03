@@ -172,7 +172,9 @@ def paint_variant(r: Recipe, opts: Options, v: Variant, uvmap, cache):
     return uvpaint.paint(uvmap, textures, size=r.size)[..., :3]
 
 
-def bake(r: Recipe, force=False, dry_run=False, log=print) -> List[Variant]:
+def bake(r: Recipe, force=False, dry_run=False, log=print, manifest: Optional[str] = None) -> List[Variant]:
+    """Bake the recipe's variants under r.out and write the manifest beside the recipe:
+    <recipe>.variants.json, or `manifest` (a file name) for a bake that isn't the recipe's own set."""
     opts = read_options(r)
     heads = find_heads(r.heads)
     groups = group_heads(heads)
@@ -225,7 +227,7 @@ def bake(r: Recipe, force=False, dry_run=False, log=print) -> List[Variant]:
     if opts.tail:
         nifs = bake_tails(r, opts.tail, {v.tone for v in chosen}, log, src=ready.tail)
         result['tail'] = {'addon': opts.tail.addon, 'nifs': {str(k): v for k, v in nifs.items()}}
-    path = os.path.join(r.dir, r.name + '.variants.json')     # not in the mod
+    path = os.path.join(r.dir, manifest or r.name + '.variants.json')     # not in the mod
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(result, f, indent=2)
     log(f"Wrote {path}")

@@ -150,7 +150,8 @@ def main(argv=None):
     b.add_argument('--out', help="folder to write under; default the game's Data folder, the "
                                  "recipe's first `data`")
     b.add_argument('--limit', type=int,
-                   help="override the recipe's limit; a smaller one picks a subset of its set")
+                   help="override the recipe's limit; a smaller one picks a subset of its set. Its "
+                        "manifest is <recipe>.limit<N>.variants.json, leaving the recipe's own alone")
     b.add_argument('--overlay', metavar='DIR',
                    help="a folder laid out like Data whose files win over the recipe's first "
                         "`data` folder's, like a mod installed but not deployed. Output still "
@@ -162,9 +163,15 @@ def main(argv=None):
             from fsftools.overlay import overlay_roots
             r.data, rebase = overlay_roots(r.data, a.overlay)
             r.heads = rebase(r.heads)
-        if a.limit is not None:
+        manifest = None
+        if a.limit is not None and a.limit != r.limit:
+            # A test bake of part of the set: its own manifest, so the race's stays whole.
+            manifest = f"{r.name}.limit{a.limit}.variants.json"
             r.limit = a.limit
-        bake(r, force=a.force, dry_run=a.dry_run)
+        bake(r, force=a.force, dry_run=a.dry_run, manifest=manifest)
+        if manifest and not a.dry_run:
+            print(f"--limit {a.limit}: the manifest is {manifest}, which the race TOML doesn't name; "
+                  f"{r.name}.variants.json, the recipe's whole set, is unchanged")
     except RecipeError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

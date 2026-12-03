@@ -155,6 +155,19 @@ def test_breeds_take_their_heads_by_glob_and_tone(tmp_path):
     assert [(p.male['name'], p.female['name']) for p in race.heads['fen']] == [('fen_m_a', 'fen_f_a')]
 
 
+def test_manifests_without_a_tail_say_what_to_add(tmp_path):
+    """A race baked with no [tail] used to stop with "tail addons [], not one"."""
+    race = RaceConfig('R', 'FSF.esm', skin_tones=[0], breeds=[BreedDef('red', 90, crowd_heads=['*'])],
+                      crowd_manifests=[manifest_file(tmp_path, 'male', [('Fox_a', 0)]),
+                                       manifest_file(tmp_path, 'female', [('fox_f', 0)])])
+    for path in race.crowd_manifests:
+        doc = json.loads(Path(path).read_text())
+        del doc['tail']
+        Path(path).write_text(json.dumps(doc))
+    with pytest.raises(CrowdError, match=r'no tails.*\[tail\]'):
+        crowd_plan({'R': race}, SchemeConfig(proportions={'R': 100}))
+
+
 def test_a_breed_left_with_no_heads_is_an_error(tmp_path):
     with pytest.raises(CrowdError, match='no crowd head'):
         planned(tmp_path, [BreedDef('red', 90, crowd_heads=['Nope_*'])], [('Fox_a', 0)], [('fox_f', 0)])

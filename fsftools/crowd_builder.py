@@ -274,8 +274,13 @@ def crowd_plan(races, scheme) -> CrowdPlan:
                 raise CrowdError(f"{race_edid} breed {breed.name}: no crowd head in the manifests "
                                  f"matches {breed.crowd_heads} in its tones")
         addons = {m['tail']['addon'] for m in manifests.values() if 'tail' in m}
-        if len(addons) != 1:
-            raise CrowdError(f"{race_edid}: the crowd manifests name tail addons {sorted(addons)}, not one")
+        if not addons:
+            raise CrowdError(f"{race_edid}: its crowd manifests have no tails. A crowd head's tail is baked "
+                             f"per skin tone with it: give the race's sf_tintbake recipes a [tail] table "
+                             f"and bake again")
+        if len(addons) > 1:
+            raise CrowdError(f"{race_edid}: the crowd manifests name tail addons {sorted(addons)}; one race "
+                             f"wears one tail, so give its recipes the same [tail]")
         baked = {sex: {int(tone): nif for tone, nif in manifest['tail'].get('nifs', {}).items()}
                  for sex, manifest in manifests.items()}
         used = sorted({pair.tail for pairs in heads.values() for pair in pairs})
