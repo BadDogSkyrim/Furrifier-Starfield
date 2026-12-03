@@ -37,20 +37,10 @@ import numpy as np
 from fsftools import records, safe_write
 from fsftools.errors import FurrifyError
 from fsftools.records import KIND_COMPLEX, KIND_MODULATION, KIND_SIMPLE, PART_FACIAL_HAIR, PART_HAIR
+from fsftools.tint import FULL_INTENSITY, layer_strength  # noqa: F401 -- FaceGen's names for them
 
 FLT_MAX = b'\xff\xff\x7f\x7f'
 MIPS = 5                   # the CK writes 5 of a 1024 face's 11 levels
-# INTV at which a tint layer is laid on as its texture paints it. Measured on the CK's bake of the
-# hyena male preset, derm at INTV 53: strength 0.8406, i.e. 53/63, not 53/64; at 64 (the presets'
-# usual) the CK lays the texture on exactly as painted (the 00005999/00003A09 fixtures).
-FULL_INTENSITY = 63
-
-
-def layer_strength(intensity: int) -> float:
-    """How strongly a tint layer at this INTV goes on: a multiplier on its alpha, which is then
-    clipped at opaque. Up to 64, INTV/63 capped at 1 (the CK's bakes above). Past 64 there's no cap:
-    vanilla's own bakes fit INTV/64 up to 128 (60 NPCs, 2026-12-01: 88 -> 1.40, 128 -> 2.00)."""
-    return min(1.0, intensity / FULL_INTENSITY) if intensity <= 64 else intensity / 64
 # The face maps' folder (under Textures) for a race without FCTP: HumanRace has none.
 DEFAULT_FCTP = r'actors\human\faces\chargen'
 
@@ -372,19 +362,6 @@ def build_nif(shapes: List[Tuple[str, PartSource, BakedMesh]]) -> bytes:
 
 # ----- colour ----------------------------------------------------------------------------------
 
-_LINEAR = np.where(np.arange(256) / 255.0 <= 0.04045, (np.arange(256) / 255.0) / 12.92,
-                   ((np.arange(256) / 255.0 + 0.055) / 1.055) ** 2.4).astype(np.float32)
-
-
-def _srgb_to_linear(a: np.ndarray) -> np.ndarray:
-    return _LINEAR[np.rint(a * 255).astype(np.uint8)]
-
-
-def _linear_to_srgb(a: np.ndarray) -> np.ndarray:
-    a = np.clip(a, 0, 1)
-    return np.where(a <= 0.0031308, a * 12.92, 1.055 * np.power(a, 1 / 2.4) - 0.055)
-
-
 def _load(data_dir: Path, path: str, cache: Dict, assets: Optional[Path] = None,
           first: Optional[Path] = None) -> np.ndarray:
     """A texture, found as find_asset finds it: a vanilla one (a kept hair's scalp mask) may be only
@@ -396,14 +373,6 @@ def _load(data_dir: Path, path: str, cache: Dict, assets: Optional[Path] = None,
     return cache[path]
 
 
-def _sized(image: np.ndarray, h: int, w: int) -> np.ndarray:
-    if image.shape[:2] == (h, w):
-        return image
-    from PIL import Image
-    return np.stack([np.asarray(Image.fromarray(image[..., i]).resize((w, h), Image.BILINEAR))
-                     for i in range(image.shape[-1])], axis=-1)
-
-
 def composite_face(data_dir, base, layers: List[Tuple[str, bytes, int]], cache: Dict,
                    assets: Optional[Path] = None, first: Optional[Path] = None) -> np.ndarray:
     """The baked colour as H x W x 3 uint8. Layers are (texture, NNAM bytes, INTV), bottom first.
@@ -411,25 +380,21 @@ def composite_face(data_dir, base, layers: List[Tuple[str, bytes, int]], cache: 
     base is a texture path, or {path: H x W weight} to blend several. A colour texture (RGBA) lays
     on by its own alpha. A mask (an R8 `_mask`, no alpha; or any layer with a non-zero NNAM) paints
     the NNAM's colour through its red: the bytes are x, B, G, R, already linear, and the x byte
-    isn't an alpha. NNAM 00000000 on a mask is black, not invisible.
+    isn't an alpha. NNAM 00000000 on a mask is black, not invisible. The compositing is
+    fsftools.tint's, shared with sf_tintbake.
     """
+    from fsftools import tint
     if isinstance(base, dict):
-        out = sum(_srgb_to_linear(_load(data_dir, p, cache, assets, first)[..., :3]) * w[..., None]
+        out = sum(tint.image_to_linear(_load(data_dir, p, cache, assets, first)[..., :3]) * w[..., None]
                   for p, w in base.items())
     else:
-        out = _srgb_to_linear(_load(data_dir, base, cache, assets, first)[..., :3])
-    h, w = out.shape[:2]
+        out = tint.image_to_linear(_load(data_dir, base, cache, assets, first)[..., :3])
+    painted = []
     for path, color, intensity in layers:
-        image = _sized(_load(data_dir, path, cache, assets, first), h, w)
-        strength = layer_strength(intensity)
-        if color != b'\0\0\0\0' or image.shape[-1] < 4:
-            alpha = np.minimum(image[..., :1] * strength, 1.0)
-            out = out * (1 - alpha) + np.array([color[3], color[2], color[1]], np.float32) / 255 * alpha
-        else:
-            alpha = np.minimum((image[..., 3:4] if image.shape[-1] == 4 else np.ones((h, w, 1), np.float32)) * strength, 1.0)
-            rgb = image[..., :3] if image.shape[-1] >= 3 else np.repeat(image[..., :1], 3, axis=-1)
-            out = out * (1 - alpha) + _srgb_to_linear(rgb) * alpha
-    return np.rint(_linear_to_srgb(out) * 255).astype(np.uint8)
+        image = _load(data_dir, path, cache, assets, first)
+        mask = color != b'\0\0\0\0' or image.shape[-1] < 4
+        painted.append((image, tint.nnam_linear(color) if mask else None, layer_strength(intensity)))
+    return np.rint(tint.linear_to_srgb(tint.lay(out, painted)) * 255).astype(np.uint8)
 
 
 # Head parts that paint the face through their NAM3: part type (HDPT PNAM) -> (mask group, colour sub).
@@ -482,7 +447,8 @@ def follicle_rough(rough: np.ndarray, masks: List[Tuple[np.ndarray, bytes]]) -> 
     for image, colour in masks:
         if not colour[0]:
             continue
-        a = _sized(image, *rough.shape)[..., 0]
+        from fsftools.tint import sized
+        a = sized(image, *rough.shape)[..., 0]
         rough = rough * (1 - a) + colour[0] * a
     return rough
 

@@ -487,6 +487,7 @@ def find_heads(heads):
 # <head>_thin.nif and <head>_overweight.nif. PyNifly writes one nif per '_' shape key -- the key
 # '_' writes the plain one -- and exports from before that said _average for it.
 from fsftools.bodies import BODY_NAMES, split_body  # noqa: E402
+from fsftools.tint import linear_to_srgb, srgb_to_linear  # noqa: E402,F401 -- tests use them here
 
 
 def group_heads(paths):
@@ -835,42 +836,16 @@ def parse_color(spec):
     return c if len(c) == 4 else c[:3] + (1.0,)
 
 
-def resized(img, h, w):
-    if img.shape[:2] == (h, w):
-        return img
-    from PIL import Image
-    return np.stack([np.asarray(Image.fromarray(img[..., i]).resize((w, h), Image.BILINEAR))
-                     for i in range(img.shape[-1])], axis=-1).astype(np.float32)
-
-
-def srgb_to_linear(a):
-    a = np.asarray(a, np.float32)
-    return np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
-
-
-def linear_to_srgb(a):
-    a = np.clip(a, 0, 1)
-    return np.where(a <= 0.0031308, a * 12.92, 1.055 * np.power(a, 1 / 2.4) - 0.055).astype(np.float32)
-
-
 def composite(base, layers):
-    """Lay `layers` over `base` (H x W x 3, sRGB 0..1), bottom first, blending in linear space.
+    """Lay `layers` over `base` (H x W x 3, sRGB 0..1), bottom first, blending in linear space, as
+    FaceGen does (fsftools.tint: one compositor for both).
 
     Each layer is (image, colour, intensity). A colour image (colour None) is laid on by its own
-    alpha; a mask (one channel) blends `colour` in by mask x intensity x the colour's alpha."""
-    out = srgb_to_linear(base[..., :3])
-    h, w = out.shape[:2]
-    for img, color, intensity in layers:
-        img = resized(img, h, w)
-        if color is None:
-            alpha = img[..., 3:4] if img.shape[-1] == 4 else np.ones((h, w, 1), np.float32)
-            rgb = img[..., :3] if img.shape[-1] >= 3 else np.repeat(img[..., :1], 3, axis=-1)
-            a = alpha * intensity
-            out = out * (1 - a) + srgb_to_linear(rgb) * a
-        else:
-            a = img[..., :1] * intensity * color[3]
-            out = out * (1 - a) + srgb_to_linear(color[:3]) * a
-    return linear_to_srgb(out)
+    alpha; a mask (one channel) blends `colour` (sRGB rgba) in by mask x intensity x its alpha."""
+    from fsftools import tint
+    painted = [(img, None if color is None else tint.srgb_to_linear(color[:3]),
+                intensity * (1.0 if color is None else color[3])) for img, color, intensity in layers]
+    return tint.linear_to_srgb(tint.lay(tint.image_to_linear(base[..., :3]), painted))
 
 
 # --- files ----------------------------------------------------------------------------------

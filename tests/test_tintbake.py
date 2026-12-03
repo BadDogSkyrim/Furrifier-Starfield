@@ -43,21 +43,21 @@ def TEST_SF_TINTBAKE_COMPOSITE():
     x the colour's alpha. A layer at another resolution is resized to the skin tone's."""
     import numpy as np
     B = _tintbake()
-    base = np.full((4, 4, 3), 0.5, np.float32)
+    base = np.full((4, 4, 3), 128 / 255, np.float32)     # a level a texture holds
     color = np.zeros((4, 4, 4), np.float32)
     color[..., 0] = 1.0                    # red ...
     color[0, :, 3] = 1.0                   # ... opaque on the top row
     color[1, :, 3] = 0.25                  # ... a quarter on the next
     out = B.composite(base, [(color, None, 1.0)])
     assert TT.is_eq(tuple(np.round(out[0, 0], 4)), (1.0, 0.0, 0.0), "opaque colour replaces")
-    assert TT.is_eq(tuple(np.round(out[1, 0], 4)), (0.673, 0.4373, 0.4373), "alpha blends in linear")
-    assert TT.is_eq(tuple(np.round(out[3, 0], 4)), (0.5, 0.5, 0.5), "zero alpha lets the tone through")
+    assert TT.is_eq(tuple(np.round(out[1, 0], 4)), (0.674, 0.439, 0.439), "alpha blends in linear")
+    assert TT.is_eq(tuple(np.round(out[3, 0], 4)), (0.502, 0.502, 0.502), "zero alpha lets the tone through")
 
     mask = np.zeros((2, 2, 1), np.float32)     # half-size: resized to the tone's 4x4
     mask[...] = 1.0
     out = B.composite(base, [(mask, (0.0, 0.0, 1.0, 0.5), 1.0)])
     assert TT.is_eq(out.shape, (4, 4, 3), "a smaller layer is resized")
-    assert TT.is_eq(tuple(np.round(out[2, 2], 4)), (0.3608, 0.3608, 0.8019),
+    assert TT.is_eq(tuple(np.round(out[2, 2], 4)), (0.3622, 0.3622, 0.8024),
                     "a mask blends its colour by the colour's alpha, in linear")
     out = B.composite(base, [(color, None, 1.0), (mask, (0.0, 0.0, 1.0, 1.0), 1.0)])
     assert TT.is_eq(tuple(np.round(out[0, 0], 4)), (0.0, 0.0, 1.0), "later layers paint over earlier ones")
