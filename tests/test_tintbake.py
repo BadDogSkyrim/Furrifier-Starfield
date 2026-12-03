@@ -18,8 +18,15 @@ from script_helpers import _unweighted_crowd_head  # noqa: E402
 
 
 def _tintbake():
-    import sf_tintbake
-    return sf_tintbake
+    """Every name in fsftools/tintbake's modules, as one namespace (B.name), for reading. A test
+    that stands in for a function patches the module that uses it."""
+    from types import SimpleNamespace
+    from fsftools.tint import srgb_to_linear
+    from fsftools.tintbake import bake, files, options, recipe, variants
+    names = {'srgb_to_linear': srgb_to_linear}
+    for m in (recipe, options, variants, files, bake):
+        names.update({k: v for k, v in vars(m).items() if not k.startswith('__')})
+    return SimpleNamespace(**names)
 
 
 def TEST_SF_TINTBAKE_UNWEIGHTED():
@@ -30,7 +37,7 @@ def TEST_SF_TINTBAKE_UNWEIGHTED():
     with tempfile.TemporaryDirectory() as d:
         rel = _unweighted_crowd_head(d)
         said = []
-        B.check_head_weights({'data': [d]}, [os.path.join(d, 'meshes', *rel.split('/'))], said.append)
+        B.check_head_weights(B.Recipe(data=[d]), [os.path.join(d, 'meshes', *rel.split('/'))], said.append)
         assert TT.is_eq(len(said), 2, f"the head and its companion: {said}")
         assert TT.is_true(all('2 of 5' in s for s in said), f"says how many: {said}")
         assert TT.is_true(any('faceBones' in s for s in said), f"names the companion: {said}")
@@ -83,12 +90,11 @@ def TEST_SF_TINTBAKE_BODY_TYPES():
 
     opts = B.Options(tones=[('f0', 'h0')], slots={}, derm=[[('x', 'd0_derm_color.dds')]],
                      eyes=[('Blue', 'blue.dds')], stack=['Dermaesthetic'])
-    r = {'_dir': os.getcwd(), 'eyes': {'code': 'e'},
-         'layers': [{'slot': 'Dermaesthetic', 'code': 'd'}]}
+    r = B.Recipe(layers=[B.Layer(slot='Dermaesthetic', code='d')])
     space = B.variant_space(r, opts, heads[:3])
-    assert TT.is_eq([v['name'] for v in space], ['crowdf_fox_md1_sk0_d1e1'],
+    assert TT.is_eq([v.name for v in space], ['crowdf_fox_md1_sk0_d1e1'],
                     "one variant for the three body types, named without a body suffix")
-    assert TT.is_eq(space[0]['bodies'], {'': heads[0], '_thin': heads[1], '_overweight': heads[2]},
+    assert TT.is_eq(space[0].bodies, {'': heads[0], '_thin': heads[1], '_overweight': heads[2]},
                     "the variant carries every body type's nif")
 
     src = os.path.join(FIXTURES, 'crowd_head_af_md1.nif')
@@ -128,9 +134,8 @@ def TEST_SF_TINTBAKE_BEARDS():
                      eyes=[('Blue', 'blue.dds')], stack=['Dermaesthetic'])
 
     def recipe(**beards):
-        return {'_dir': os.getcwd(), 'eyes': {'code': 'e'}, 'seed': 1,
-                'layers': [{'slot': 'Dermaesthetic', 'code': 'd'}],
-                'beards': {'code': 'b', 'chance': 1.0, 'folder': 'Beards', **beards}}
+        return B.Recipe(layers=[B.Layer(slot='Dermaesthetic', code='d')],
+                        beards=B.BeardSpec(**{'code': 'b', 'chance': 1.0, 'folder': 'Beards', **beards}))
 
     with tempfile.TemporaryDirectory() as d:
         heads = []
@@ -142,67 +147,67 @@ def TEST_SF_TINTBAKE_BEARDS():
                      'Fox_md10_Ruff02'):
             open(os.path.join(d, 'Beards', name + '.nif'), 'wb').close()
 
-        found = B.find_beards(d, recipe()['beards'], ['Fox_md1', 'Fox_md10'])
+        found = B.find_beards(d, recipe().beards, ['Fox_md1', 'Fox_md10'])
         assert TT.is_eq({h: {b: sorted(bodies) for b, bodies in bs.items()} for h, bs in found.items()},
                         {'Fox_md1': {'Ruff01': ['', '_thin']}, 'Fox_md10': {'Ruff02': ['']}},
                         "paired by the longest head name; companions skipped; body types split off")
 
         space = B.variant_space(recipe(), opts, heads, found)
-        names = sorted(v['name'] for v in space)
+        names = sorted(v.name for v in space)
         assert TT.is_eq(names, ['Fox_md10_sk0_d1e1bRuff02', 'Fox_md1_sk0_d1e1bRuff01'],
                         "chance 1: one variant per base, every one with its head's beard")
-        v = next(v for v in space if v['name'] == 'Fox_md1_sk0_d1e1bRuff01')
-        assert TT.is_eq((v['base'], v['beard']), ('Fox_md1_sk0_d1e1', 'Ruff01'),
+        v = next(v for v in space if v.name == 'Fox_md1_sk0_d1e1bRuff01')
+        assert TT.is_eq((v.base, v.beard), ('Fox_md1_sk0_d1e1', 'Ruff01'),
                         "the beard-less base names the texture, material and nifs")
-        assert TT.is_eq(sorted(v['beard_nifs']), ['', '_thin'], "the beard's nif per body type")
+        assert TT.is_eq(sorted(v.beard_nifs), ['', '_thin'], "the beard's nif per body type")
 
         never = B.variant_space(recipe(chance=0), opts, heads, found)
-        assert TT.is_eq(sorted(v['name'] for v in never),
+        assert TT.is_eq(sorted(v.name for v in never),
                         ['Fox_md10_sk0_d1e1b0', 'Fox_md1_sk0_d1e1b0'], "chance 0: no beards")
         none = never[0]
-        assert TT.is_eq((none['base'][-8:], none['beard'], none['beard_nifs']),
+        assert TT.is_eq((none.base[-8:], none.beard, none.beard_nifs),
                         ('sk0_d1e1', None, {}), "no beard")
 
         many = B.Options(tones=[('f0', 'h0')], slots={}, derm=[[('x', 'd0_derm_color.dds')]],
                          eyes=[(f'E{i}', f'e{i}.dds') for i in range(40)], stack=['Dermaesthetic'])
         half = B.variant_space(recipe(chance=0.5), many, heads, found)
-        bearded = [v for v in half if v['beard']]
+        bearded = [v for v in half if v.beard]
         assert TT.is_eq(len(half), 80, "still one variant per base")
         assert TT.is_true(20 <= len(bearded) <= 60, f"chance 0.5: a mix ({len(bearded)} of 80)")
-        assert TT.is_eq([v['name'] for v in B.variant_space(recipe(chance=0.5), many, heads, found)],
-                        [v['name'] for v in half], "the same pick every run")
+        assert TT.is_eq([v.name for v in B.variant_space(recipe(chance=0.5), many, heads, found)],
+                        [v.name for v in half], "the same pick every run")
 
         os.makedirs(os.path.join(d, 'bare'))
         bare = os.path.join(d, 'bare', 'Fox_md2.nif')
         open(bare, 'wb').close()
         said = []
         mixed = B.variant_space(recipe(), opts, heads + [bare], found, log=said.append)
-        assert TT.is_true(mixed and all(v['beard'] for v in mixed),
+        assert TT.is_true(mixed and all(v.beard for v in mixed),
                           "chance 1: a head with no beard is left out, the rest baked")
-        assert TT.is_true(not any('Fox_md2' in v['name'] for v in mixed), "Fox_md2 left out")
+        assert TT.is_true(not any('Fox_md2' in v.name for v in mixed), "Fox_md2 left out")
         assert TT.is_true(any('Fox_md2' in s for s in said), f"and a warning names it: {said}")
         try:
             B.variant_space(recipe(), opts, [bare], found, log=said.append)
             raise AssertionError("no head with a beard at all should be refused")
         except B.RecipeError as e:
             assert TT.is_true('beard' in str(e), f"says why: {e}")
-        assert TT.is_true(all(v['beard'] is None
+        assert TT.is_true(all(v.beard is None
                               for v in B.variant_space(recipe(chance=0.99), opts, [bare], found)),
                           "under 1, a head with no beards just goes without")
         for bad in (-0.1, 1.5, 'lots'):
             try:
-                B.check_beards_cfg({'code': 'b', 'chance': bad, 'folder': 'Beards'})
+                B.check_beards(B.BeardSpec(chance=bad))
                 raise AssertionError(f"chance {bad!r} should be refused")
             except B.RecipeError:
                 pass
 
-        no_beards = {k: v for k, v in recipe().items() if k != 'beards'}
-        assert TT.is_eq(B.variant_space(no_beards, opts, heads[:2])[0]['name'], 'Fox_md1_sk0_d1e1',
+        no_beards = B.Recipe(layers=[B.Layer(slot='Dermaesthetic', code='d')])
+        assert TT.is_eq(B.variant_space(no_beards, opts, heads[:2])[0].name, 'Fox_md1_sk0_d1e1',
                         "no [beards]: no beard dimension, names as before")
 
         os.remove(os.path.join(d, 'Beards', 'Fox_md1_Ruff01_thin.nif'))
         try:
-            B.variant_space(recipe(), opts, heads, B.find_beards(d, recipe()['beards'],
+            B.variant_space(recipe(), opts, heads, B.find_beards(d, recipe().beards,
                                                                  ['Fox_md1', 'Fox_md10']))
             raise AssertionError("a beard missing a body type its head has should be refused")
         except B.RecipeError as e:
@@ -210,7 +215,7 @@ def TEST_SF_TINTBAKE_BEARDS():
 
         open(os.path.join(d, 'Beards', 'Wolf_md1_Ruff01.nif'), 'wb').close()
         try:
-            B.find_beards(d, recipe()['beards'], ['Fox_md1', 'Fox_md10'])
+            B.find_beards(d, recipe().beards, ['Fox_md1', 'Fox_md10'])
             raise AssertionError("a beard for no known head should be refused")
         except B.RecipeError as e:
             assert TT.is_true('Wolf_md1_Ruff01' in str(e), f"names the file: {e}")
@@ -226,32 +231,30 @@ def TEST_SF_TINTBAKE_TEETH():
     opts = B.Options(tones=[('f0', 'h0')], slots={}, derm=[[('x', 'd0_derm_color.dds')]],
                      eyes=[('Blue', 'blue.dds'), ('Green', 'green.dds')], stack=['Dermaesthetic'],
                      teeth=[('Teeth_Clean', 'clean.dds'), ('Teeth_Dirty', 'dirty.dds')])
-    r = {'_dir': os.getcwd(), 'eyes': {'code': 'e'},
-         'teeth': {'code': 't'},
-         'layers': [{'slot': 'Dermaesthetic', 'code': 'd'}],
-         'parts': {'Head': 'face', 'Mouth': 'teeth', 'Tongue': 'teeth'}}
+    r = B.Recipe(layers=[B.Layer(slot='Dermaesthetic', code='d')],
+                 parts={'Head': 'face', 'Mouth': 'teeth', 'Tongue': 'teeth'})
     space = B.variant_space(r, opts, [r"x\Crowd_Fox_md1.nif"])
-    assert TT.is_eq(sorted(v['name'] for v in space),
+    assert TT.is_eq(sorted(v.name for v in space),
                     ['Crowd_Fox_md1_sk0_d1e1t1', 'Crowd_Fox_md1_sk0_d1e1t2',
                      'Crowd_Fox_md1_sk0_d1e2t1', 'Crowd_Fox_md1_sk0_d1e2t2'],
                     "eyes x teeth, teeth after the eyes")
-    v = next(v for v in space if v['name'].endswith('e2t2'))
-    assert TT.is_eq(v['teeth'], 'dirty.dds', "the variant carries its teeth texture")
+    v = next(v for v in space if v.name.endswith('e2t2'))
+    assert TT.is_eq(v.teeth, 'dirty.dds', "the variant carries its teeth texture")
 
-    r['teeth']['weights'] = {'teeth_dirty': 0}
-    assert TT.is_eq(sorted(v['name'] for v in B.variant_space(r, opts, [r"x\Crowd_Fox_md1.nif"])),
+    r.teeth.weights = {'teeth_dirty': 0}
+    assert TT.is_eq(sorted(v.name for v in B.variant_space(r, opts, [r"x\Crowd_Fox_md1.nif"])),
                     ['Crowd_Fox_md1_sk0_d1e1t1', 'Crowd_Fox_md1_sk0_d1e2t1'],
                     "weight 0 by label, case-insensitive: never used; numbers keep their places")
 
-    r['teeth']['weights'] = {'Teeth_Clean': 0, 'Teeth_Dirty': 0}
+    r.teeth.weights = {'Teeth_Clean': 0, 'Teeth_Dirty': 0}
     try:
         B.variant_space(r, opts, [r"x\Crowd_Fox_md1.nif"])
         raise AssertionError("a teeth part with no teeth options should be refused")
     except B.RecipeError:
         pass
 
-    r['parts'] = {'Head': 'face', 'Mouth': 'mouth.dds'}
-    names = sorted(v['name'] for v in B.variant_space(r, opts, [r"x\Crowd_Fox_md1.nif"]))
+    r.parts = {'Head': 'face', 'Mouth': 'mouth.dds'}
+    names = sorted(v.name for v in B.variant_space(r, opts, [r"x\Crowd_Fox_md1.nif"]))
     assert TT.is_eq(names, ['Crowd_Fox_md1_sk0_d1e1', 'Crowd_Fox_md1_sk0_d1e2'],
                     "no part painted 'teeth': no teeth dimension, names as before")
 
@@ -276,26 +279,25 @@ def TEST_SF_TINTBAKE_MASK_COLORS():
                      derm=[[('x', 'd0_derm_color.dds')]], eyes=[('Blue', 'blue.dds')],
                      stack=['Dermaesthetic', 'ComplexionMask1'], teeth=[], colors=colors)
     heads = [r"x\Crowd_Fox_md1.nif"]
-    r = {'_dir': os.getcwd(), 'eyes': {'code': 'e'},
-         'layers': [{'code': 'c', 'files': ['spots_mask.dds'], 'colors': ['#402010', '#000000']}],
-         'parts': {'Head': 'face'}}
-    names = sorted(v['name'] for v in B.variant_space(r, opts, heads))
+    r = B.Recipe(layers=[B.Layer(code='c', files=['spots_mask.dds'], colors=['#402010', '#000000'])],
+                 parts={'Head': 'face'})
+    names = sorted(v.name for v in B.variant_space(r, opts, heads))
     assert TT.is_eq(names, ['Crowd_Fox_md1_sk0_c1ae1', 'Crowd_Fox_md1_sk0_c1be1'],
                     "a list of colours: one option per colour")
 
     three = ['Crowd_Fox_md1_sk0_c1ae1', 'Crowd_Fox_md1_sk0_c1be1', 'Crowd_Fox_md1_sk0_c1ce1']
     for name in ('Modulation_ComplexionMask1', 'ComplexionMask1'):
-        r['layers'][0]['colors'] = name
+        r.layers[0].colors = name
         space = B.variant_space(r, opts, heads)
-        assert TT.is_eq(sorted(v['name'] for v in space), three, f"group {name!r}: its colours")
-    tan = next(v for v in space if v['name'].endswith('c1ce1'))
-    assert TT.is_eq(tan['layers'][0][2], group[2][1], "the variant carries the group's colour")
+        assert TT.is_eq(sorted(v.name for v in space), three, f"group {name!r}: its colours")
+    tan = next(v for v in space if v.name.endswith('c1ce1'))
+    assert TT.is_eq(tan.layers[0][2], group[2][1], "the variant carries the group's colour")
 
-    r['layers'] = [{'code': 'c', 'slot': 'ComplexionMask1'}]
-    assert TT.is_eq(sorted(v['name'] for v in B.variant_space(r, opts, heads)), three,
+    r.layers = [B.Layer(code='c', slot='ComplexionMask1')]
+    assert TT.is_eq(sorted(v.name for v in B.variant_space(r, opts, heads)), three,
                     "no `colors`: the slot's own Modulation group")
 
-    r['layers'] = [{'code': 'c', 'files': ['spots_mask.dds']}]
+    r.layers = [B.Layer(code='c', files=['spots_mask.dds'])]
     try:
         B.variant_space(r, opts, heads)
         raise AssertionError("a mask with no colours and no slot should be refused")
@@ -303,7 +305,7 @@ def TEST_SF_TINTBAKE_MASK_COLORS():
         assert TT.is_true('colors' in str(e), f"says why: {e}")
 
     for bad in ("Modulation_Nothing", "modulation_complexionmask1", ['#402010', 'brownish'], []):
-        r['layers'][0]['colors'] = bad
+        r.layers[0].colors = bad
         try:
             B.variant_space(r, opts, heads)
             raise AssertionError(f"colors = {bad!r} should be refused")
@@ -312,8 +314,8 @@ def TEST_SF_TINTBAKE_MASK_COLORS():
 
     many = [(f"C{i}", (0.0, 0.0, 0.0, 1.0)) for i in range(29)]   # vanilla ComplexionMask2 has 29
     opts.colors['Many'] = many
-    r['layers'][0]['colors'] = 'Many'
-    codes = sorted(v['name'].split('_')[-1] for v in B.variant_space(r, opts, heads))
+    r.layers[0].colors = 'Many'
+    codes = sorted(v.name.split('_')[-1] for v in B.variant_space(r, opts, heads))
     assert TT.is_eq(len(set(codes)), 29, "more colours than letters still name apart")
     assert TT.is_true('c1aae1' in codes, f"the 27th is 'aa': {codes[:4]}...")
 
@@ -337,7 +339,7 @@ parts = { "Head" = "face" }\n'''
 
     r = load('[eyes]\ncode = "e"\nweights = { Dead = 0 }\n[[layers]]\nslot = "S"\ncode = "d"\n'
              'optional = true\n[beards]\nchance = 0.4\ncolors = "C"\n[tail]\nslot = 15\n')
-    assert TT.is_eq(r['beards']['chance'], 0.4, "a recipe using only known names loads")
+    assert TT.is_eq(r.beards.chance, 0.4, "a recipe using only known names loads")
 
     for text, bad, hint in (('[beard]\nchance = 1\n', 'beard', 'beards'),
                             ('[eyes]\nexlcude = ["Dead"]\n', 'exlcude', None),
@@ -368,9 +370,9 @@ data = ["C:/Game/Data", "C:/Assets"]\nparts = { "Head" = "face" }\n'''
                 f.write(head + text)
             return B.load_recipe(p, **kw)
 
-    assert TT.is_eq(load()['out'], 'C:/Game/Data', "no --out: the game's Data folder")
-    assert TT.is_eq(load(out=r'C:\Mods\Test')['out'], r'C:\Mods\Test', "--out wins")
-    assert TT.is_eq(load(out='rel')['out'], os.path.abspath('rel'),
+    assert TT.is_eq(load().out, 'C:/Game/Data', "no --out: the game's Data folder")
+    assert TT.is_eq(load(out=r'C:\Mods\Test').out, r'C:\Mods\Test', "--out wins")
+    assert TT.is_eq(load(out='rel').out, os.path.abspath('rel'),
                     "a relative --out is from where you ran it")
     try:
         load('out = "C:/Mods/Test"\n')
@@ -399,11 +401,29 @@ def _layered_material(albedo, mask=None, layer0=True):
     return {'Objects': objs}
 
 
+def _standing_in(module, stand_ins):
+    """Replace names in a module for the length of a with-block."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def patched():
+        saved = {k: getattr(module, k) for k in stand_ins}
+        for k, f in stand_ins.items():
+            setattr(module, k, f)
+        try:
+            yield
+        finally:
+            for k, f in saved.items():
+                setattr(module, k, f)
+    return patched()
+
+
 def TEST_SF_TINTBAKE_TAILS_ARE_PER_RACE():
     """Two races sharing a tail bake it to different files. The wolf wears the fox's brush tail,
     and its bake wrote CanineMaleTailBrush_sk0-7 over the fox's own: most fox crowd NPCs lost
     their tail colours (Bad Dog, 2026-11-30). The race is in every baked tail's name."""
     import tempfile
+    from fsftools.tintbake import bake as bake_module
     B = _tintbake()
     written = {}
     stand_ins = {
@@ -411,20 +431,12 @@ def TEST_SF_TINTBAKE_TAILS_ARE_PER_RACE():
         'derive_material': lambda doc, mat_game, texture, old=None: (mat_game, texture),
         'retarget_nif': lambda nif, dst, old, new: None,
     }
-    saved = {k: getattr(B, k) for k in stand_ins}
-    for k, f in stand_ins.items():
-        setattr(B, k, f)
-    try:
-        with tempfile.TemporaryDirectory() as d:
-            tail = {'nif': r'Actors\FSFCanine\Mesh\TAIL\CanineMaleTailBrush.nif'}
-            src = {'nif': 'src.nif', 'mat_rel': r'Materials\Actors\FSFCanine\Tail\BrushMaleTail.mat',
-                   'doc': {}, 'old': 'Data\\Textures\\Fox.dds',
-                   'group': {t: rf'Textures\T_sk{t}.dds' for t in range(3)}}
-            fox = B.bake_tails({'race': 'FSFFoxRace', 'out': d}, tail, [0, 1, 2], lambda *a: None, src)
-            wolf = B.bake_tails({'race': 'FSFWolfRace', 'out': d}, tail, [0, 1], lambda *a: None, src)
-    finally:
-        for k, f in saved.items():
-            setattr(B, k, f)
+    with _standing_in(bake_module, stand_ins), tempfile.TemporaryDirectory() as d:
+        tail = B.RaceTail('Tail_AA', r'Actors\FSFCanine\Mesh\TAIL\CanineMaleTailBrush.nif', [])
+        src = B.TailSource('src.nif', r'Materials\Actors\FSFCanine\Tail\BrushMaleTail.mat', {},
+                           'Data\\Textures\\Fox.dds', [rf'Textures\T_sk{t}.dds' for t in range(3)])
+        fox = B.bake_tails(B.Recipe(race='FSFFoxRace', out=d), tail, [0, 1, 2], lambda *a: None, src)
+        wolf = B.bake_tails(B.Recipe(race='FSFWolfRace', out=d), tail, [0, 1], lambda *a: None, src)
     assert TT.is_true(not {v.lower() for v in fox.values()} & {v.lower() for v in wolf.values()},
                       f"no tail nif is both races': {fox} {wolf}")
     assert TT.is_eq(wolf[0], r'Actors\FSFCanine\Mesh\TAIL\Variants\CanineMaleTailBrush_FSFWolfRace_sk0.nif',
@@ -445,58 +457,49 @@ def TEST_SF_TINTBAKE_DRY_RUN_CHECKS():
     import tempfile
     import numpy as np
     import uv_transfer
+    from fsftools.tintbake import bake as bake_module
     B = _tintbake()
-    variant = {'name': 'V1', 'head': 'H.nif', 'stem': 'H', 'tone': 0, 'breed': None}
-    tail = {'addon': 'Tail_AA', 'nif': r'Actors\T\Tail.nif',
-            'body_tones': [[r'Textures\M_sk0.dds'], [r'Textures\F_sk0.dds']]}
+    variant = B.Variant(name='V1', base='V1', stem='H', head='H.nif', bodies={'': 'H.nif'}, tone=0)
+    tail = B.RaceTail('Tail_AA', r'Actors\T\Tail.nif', [[r'Textures\M_sk0.dds'], [r'Textures\F_sk0.dds']])
+    now = {'tail': None, 'layer0': True}         # what this check's stand-ins give
     stand_ins = {
-        'read_options': lambda r: B.Options([], {}, [], [], [], tail=r.get('_tail')),
+        'read_options': lambda r: B.Options([], {}, [], [], [], tail=now['tail']),
         'find_heads': lambda heads: ['H.nif'],
         'group_heads': lambda heads: {'H': {'': 'H.nif'}},
         'variant_space': lambda r, opts, heads, beards=None, log=print: [variant],
         'check_head_weights': lambda r, nifs, log=print: None,
-        'head_info': lambda r, head: {},
-        'data_file': lambda r, *parts: 'C:/Data/' + '/'.join(parts),
+        'head_info': lambda r, head: None,
         'nif_material': lambda path: r'Materials\T\Tail.mat',
         'load_material': lambda r, mat_rel, who: _layered_material(
-            r'Data\Textures\Fox_sk1.dds', 'Mask.dds', layer0=r['_tail_layer0']),
+            r'Data\Textures\Fox_sk1.dds', 'Mask.dds', layer0=now['layer0']),
     }
-    saved = {k: getattr(B, k) for k in stand_ins}
-    for k, f in stand_ins.items():
-        setattr(B, k, f)
-    try:
-        with tempfile.TemporaryDirectory() as d:
-            def recipe(**kw):
-                r = {'race': 'R', 'sex': 'male', 'heads': d, 'limit': 5, 'seed': 1,
-                     'uvmap': os.path.join(d, 'Head.uvmap.npz'), 'parts': {'Head': 'face'},
-                     '_tail': None, '_tail_layer0': True}
-                r.update(kw)
-                return r
+    with _standing_in(bake_module, stand_ins), _standing_in(
+            B.Recipe, {'data_file': lambda self, *parts: 'C:/Data/' + '/'.join(parts)}), \
+            tempfile.TemporaryDirectory() as d:
+        def recipe(**kw):
+            return B.Recipe(**{'race': 'R', 'sex': 'male', 'heads': d, 'limit': 5, 'seed': 1,
+                               'uvmap': os.path.join(d, 'Head.uvmap.npz'), 'parts': {'Head': 'face'}, **kw})
 
-            def refused(r, *words):
-                try:
-                    B.bake(r, dry_run=True, log=lambda *a: None)
-                except B.RecipeError as e:
-                    for w in words:
-                        assert TT.is_true(w in str(e), f"the message says {w!r}: {e}")
-                    return
-                raise AssertionError(f"the dry run should refuse: {words}")
+        def refused(r, *words):
+            try:
+                B.bake(r, dry_run=True, log=lambda *a: None)
+            except B.RecipeError as e:
+                for w in words:
+                    assert TT.is_true(w in str(e), f"the message says {w!r}: {e}")
+                return
+            raise AssertionError(f"the dry run should refuse: {words}")
 
-            refused(recipe(), 'Head.uvmap.npz')
-            uv_transfer.write_map(os.path.join(d, 'Head.uvmap.npz'),
-                                  {'parts': np.array(['Head', 'LeftEye'])})
-            refused(recipe(), 'LeftEye')
-            ok = recipe(parts={'Head': 'face', 'LeftEye': 'eyes'})
-            assert TT.is_eq([v['name'] for v in B.bake(ok, dry_run=True, log=lambda *a: None)],
-                            ['V1'], "a sound recipe lists its variants")
-            refused(recipe(parts={'Head': 'face', 'LeftEye': 'eyes'}, _tail=tail,
-                           _tail_layer0=False), 'Tail.mat', 'layer 0')
-            ok['_tail'] = tail
-            assert TT.is_eq(len(B.bake(ok, dry_run=True, log=lambda *a: None)), 1,
-                            "a tail with an albedo passes, whatever texture it holds")
-    finally:
-        for k, f in saved.items():
-            setattr(B, k, f)
+        refused(recipe(), 'Head.uvmap.npz')
+        uv_transfer.write_map(os.path.join(d, 'Head.uvmap.npz'), {'parts': np.array(['Head', 'LeftEye'])})
+        refused(recipe(), 'LeftEye')
+        ok = recipe(parts={'Head': 'face', 'LeftEye': 'eyes'})
+        assert TT.is_eq([v.name for v in B.bake(ok, dry_run=True, log=lambda *a: None)],
+                        ['V1'], "a sound recipe lists its variants")
+        now.update(tail=tail, layer0=False)
+        refused(ok, 'Tail.mat', 'layer 0')
+        now['layer0'] = True
+        assert TT.is_eq(len(B.bake(ok, dry_run=True, log=lambda *a: None)), 1,
+                        "a tail with an albedo passes, whatever texture it holds")
 
 
 def TEST_SF_TINTBAKE_TINT_PLUGIN():
@@ -601,7 +604,7 @@ skin_tone_override = [0]
         def tones(r, hs=heads):
             out = {}
             for v in B.variant_space(r, opts, hs):
-                out.setdefault(v['stem'], set()).add(v['tone'])
+                out.setdefault(v.stem, set()).add(v.tone)
             return out
 
         assert TT.is_eq(tones(load('female')), {'crowdf_fox_01': {0, 1}, 'crowdf_fennec_01': {4}},
@@ -611,7 +614,7 @@ skin_tone_override = [0]
         assert TT.is_eq(tones(load('male', 'tones = [1, 3]\n')),
                         {'crowdf_fox_01': {1}, 'crowdf_fennec_01': {3}}, "the recipe's tones narrow them")
         v = B.variant_space(load('female'), opts, heads)
-        assert TT.is_eq({x['stem']: x['breed'] for x in v},
+        assert TT.is_eq({x.stem: x.breed for x in v},
                         {'crowdf_fox_01': 'red', 'crowdf_fennec_01': 'fennec'}, "each variant knows its breed")
 
         try:
@@ -626,8 +629,8 @@ skin_tone_override = [0]
         except B.RecipeError as e:
             assert TT.is_true('crowdf_fennec_01' in str(e), f"names it: {e}")
 
-        no_cfg = load('male').copy()
-        no_cfg.pop('breeds')
+        import dataclasses
+        no_cfg = dataclasses.replace(load('male'), breeds=None)
         assert TT.is_eq(tones(no_cfg), {'crowdf_fox_01': {0, 1, 2, 3, 4}, 'crowdf_fennec_01': {0, 1, 2, 3, 4}},
                         "without race_config, every tone, as before")
 
@@ -670,16 +673,15 @@ def TEST_SF_TINTBAKE_BEARD_CHANCE():
             raise AssertionError(f"should be refused: {why}")
 
         both = 'facial_hair_male = 0.7\nfacial_hair_female = 0.25'
-        assert TT.is_eq(load('male', both)['beards']['chance'], 0.7, "male: facial_hair_male")
-        assert TT.is_eq(load('female', both)['beards']['chance'], 0.25, "female: facial_hair_female")
-        assert TT.is_eq(load('female', 'facial_hair = 0.4')['beards']['chance'], 0.4,
+        assert TT.is_eq(load('male', both).beards.chance, 0.7, "male: facial_hair_male")
+        assert TT.is_eq(load('female', both).beards.chance, 0.25, "female: facial_hair_female")
+        assert TT.is_eq(load('female', 'facial_hair = 0.4').beards.chance, 0.4,
                         "facial_hair serves both sexes")
-        assert TT.is_eq(load('male', 'facial_hair_male = 0')['beards']['chance'], 0, "0 is never")
-        assert TT.is_eq(load('male', '', '[beards]\nchance = 0.1\n')['beards']['chance'], 0.1,
+        assert TT.is_eq(load('male', 'facial_hair_male = 0').beards.chance, 0, "0 is never")
+        assert TT.is_eq(load('male', '', '[beards]\nchance = 0.1\n').beards.chance, 0.1,
                         "unset in the race: the recipe's own chance, as before")
-        assert TT.is_eq(load('male', 'facial_hair_female = 0.5', '[beards]\nchance = 0.1\n')
-                        ['beards']['chance'], 0.1, "only the recipe's own sex counts")
-        assert TT.is_true('beards' not in load('male', 'facial_hair_male = 0', ''),
+        assert TT.is_eq(load('male', 'facial_hair_female = 0.5', '[beards]\nchance = 0.1\n').beards.chance, 0.1, "only the recipe's own sex counts")
+        assert TT.is_true(load('male', 'facial_hair_male = 0', '').beards is None,
                           "a chance of 0 needs no [beards]")
 
         e = refused("set in both places", 'male', both, '[beards]\nchance = 0.1\n')
@@ -723,7 +725,7 @@ def TEST_SF_TINTBAKE_HEADS_PATTERN():
         os.mkdir(os.path.join(d, 'Beards'))
         for n in ('crowdf_fox_01_Ruff01', 'crowdf_fennec_01_Ruff02'):
             open(os.path.join(d, 'Beards', n + '.nif'), 'wb').close()
-        cfg = {'folder': 'Beards'}
+        cfg = B.BeardSpec(folder='Beards')
         pattern = os.path.join(d, 'crowdf_fennec_*.nif')
         found = B.find_beards(B.heads_folder(pattern), cfg, list(B.group_heads(B.find_heads(pattern))))
         assert TT.is_eq({h: sorted(b) for h, b in found.items()}, {'crowdf_fennec_01': ['Ruff02']},
@@ -760,38 +762,37 @@ def TEST_SF_TINTBAKE_WEIGHTS():
     heads = [rf"x\Crowd_Fox_md{i}.nif" for i in range(4)]
 
     def recipe(**kw):
-        r = {'_dir': os.getcwd(), 'eyes': {'code': 'e'}, 'teeth': {'code': 't'}, 'seed': 1,
-             'layers': [{'slot': 'Dermaesthetic', 'code': 'd'},
-                        {'slot': 'Complexion1', 'code': 'c', 'optional': True}],
-             'parts': {'Head': 'face', 'Mouth': 'teeth'}}
+        r = B.Recipe(layers=[B.Layer(slot='Dermaesthetic', code='d'),
+                             B.Layer(slot='Complexion1', code='c', optional=True)],
+                     parts={'Head': 'face', 'Mouth': 'teeth'})
         for k, v in kw.items():
-            r[k]['weights'] = v
+            getattr(r, k).weights = v
         return r
 
     # Unweighted: same pick as the plain hash-lowest pick.
     space = B.variant_space(recipe(), opts, heads)
-    assert TT.is_true(all(v['weight'] == 50 ** 4 for v in space), "unlisted options weigh 50 each")
-    plain = sorted(sorted(space, key=lambda v: hashlib.sha256(f"1:{v['name']}".encode()).digest())[:40],
-                   key=lambda v: v['name'])
-    assert TT.is_eq([v['name'] for v in B.pick(space, 40, 1)], [v['name'] for v in plain],
+    assert TT.is_true(all(v.weight == 50 ** 4 for v in space), "unlisted options weigh 50 each")
+    plain = sorted(sorted(space, key=lambda v: hashlib.sha256(f"1:{v.name}".encode()).digest())[:40],
+                   key=lambda v: v.name)
+    assert TT.is_eq([v.name for v in B.pick(space, 40, 1)], [v.name for v in plain],
                     "equal weights: the unweighted sample, unchanged")
 
     # 80 / 20 / 0.
     space = B.variant_space(recipe(teeth={'Teeth_Clean': 80, 'Teeth_Dirty': 20, 'Teeth_Weird': 0}),
                             opts, heads)
-    assert TT.is_true(not any(v['name'].endswith('t3') for v in space), "weight 0: not in the space")
+    assert TT.is_true(not any(v.name.endswith('t3') for v in space), "weight 0: not in the space")
     chosen = B.pick(space, 40, 1)
-    clean = sum(v['name'].endswith('t1') for v in chosen)
+    clean = sum(v.name.endswith('t1') for v in chosen)
     assert TT.is_true(clean >= 26, f"80/20 teeth: mostly clean ({clean} of 40)")
-    assert TT.is_eq([v['name'] for v in B.pick(space, 40, 1)], [v['name'] for v in chosen], "stable")
+    assert TT.is_eq([v.name for v in B.pick(space, 40, 1)], [v.name for v in chosen], "stable")
 
     # Dead = 0 alone: the rest stay equal at 50; 'none' weighs an optional layer's no-option.
     space = B.variant_space(recipe(eyes={'Dead': 0}), opts, heads)
-    assert TT.is_true(not any('e11' in v['name'].split('_')[-1] for v in space), "Dead never")
-    assert TT.is_true(all(v['weight'] == 50 ** 4 for v in space), "the other eyes stay at 50")
+    assert TT.is_true(not any('e11' in v.name.split('_')[-1] for v in space), "Dead never")
+    assert TT.is_true(all(v.weight == 50 ** 4 for v in space), "the other eyes stay at 50")
     r = recipe()
-    r['layers'][1]['weights'] = {'none': 0}
-    assert TT.is_true(not any('c0' in v['name'].split('_')[-1] for v in B.variant_space(r, opts, heads)),
+    r.layers[1].weights = {'none': 0}
+    assert TT.is_true(not any('c0' in v.name.split('_')[-1] for v in B.variant_space(r, opts, heads)),
                       "'none' is an optional layer's label")
 
     for bad, why in (({'Teeth_Clen': 80}, "a label the race doesn't offer"),
@@ -802,10 +803,8 @@ def TEST_SF_TINTBAKE_WEIGHTS():
             raise AssertionError(f"{why} should be refused")
         except B.RecipeError:
             pass
-    r = recipe()
-    r['eyes']['exclude'] = ['Dead']
     try:
-        B.variant_space(r, opts, heads)
+        B.check_recipe_keys({'eyes': {'code': 'e', 'exclude': ['Dead']}})
         raise AssertionError("exclude should be refused, pointing at weights")
     except B.RecipeError as e:
         assert TT.is_true('weights' in str(e), f"says what to use instead: {e}")
@@ -825,36 +824,36 @@ def TEST_SF_TINTBAKE_VARIANTS():
                      derm=[[('x', 'd0_derm_color.dds')], [('y', 'd1a_color.dds'), ('z', 'd1b_color.dds')]],
                      eyes=[('Dead', 'dead.dds'), ('Blue', 'blue.dds'), ('Green', 'green.dds')],
                      stack=['Dermaesthetic', 'ComplexionMask1', 'Complexion1'])
-    r = {'_dir': os.getcwd(), 'eyes': {'code': 'e', 'weights': {'dead': 0}},
-         'layers': [{'slot': 'Dermaesthetic', 'code': 'd'},
-                    {'slot': 'Complexion1', 'code': 'c', 'optional': True}]}
+    r = B.Recipe(eyes=B.OptionTable('e', {'dead': 0}),
+                 layers=[B.Layer(slot='Dermaesthetic', code='d'),
+                         B.Layer(slot='Complexion1', code='c', optional=True)])
     space = B.variant_space(r, opts, [r"x\Crowd_Head_Fox_md1.nif"])
-    names = [v['name'] for v in space]
+    names = [v.name for v in space]
     # tone 0: 1 derm x 3 complexions x 2 eyes; tone 1: 2 x 3 x 2
     assert TT.is_eq(len(space), 6 + 12, "tone x layer options x eyes")
     assert TT.is_true('Crowd_Head_Fox_md1_sk1_d2c0e3' in names, f"named by place: {names[:4]}")
     assert TT.is_true(not any(n.endswith('_e1') for n in names), "an excluded eye is never used")
-    v = next(v for v in space if v['name'] == 'Crowd_Head_Fox_md1_sk0_d1c2e2')
-    assert TT.is_eq(v['layers'], [('Dermaesthetic', 'd0_derm_color.dds', None),
+    v = next(v for v in space if v.name == 'Crowd_Head_Fox_md1_sk0_d1c2e2')
+    assert TT.is_eq(v.layers, [('Dermaesthetic', 'd0_derm_color.dds', None),
                                   ('Complexion1', 'c2_color.dds', None)], "the layers it composites")
-    assert TT.is_eq(v['eye'], 'blue.dds', "its eye colour")
-    assert TT.is_true(not next(v for v in space if 'c0e' in v['name'])['layers'][1:],
+    assert TT.is_eq(v.eye, 'blue.dds', "its eye colour")
+    assert TT.is_true(not next(v for v in space if 'c0e' in v.name).layers[1:],
                       "'none' composites nothing")
 
-    r['layers'].append({'slot': 'ComplexionMask1', 'code': 'm', 'colors': ['#ff0000', '#00ff00']})
+    r.layers.append(B.Layer(slot='ComplexionMask1', code='m', colors=['#ff0000', '#00ff00']))
     masked = B.variant_space(r, opts, [r"x\H.nif"])
-    assert TT.is_true(any(v['name'].endswith('m1be2') for v in masked), "a mask x its colours")
-    r['layers'].pop()
+    assert TT.is_true(any(v.name.endswith('m1be2') for v in masked), "a mask x its colours")
+    r.layers.pop()
 
     first = B.pick(space, 5, seed=1)
-    assert TT.is_eq([v['name'] for v in B.pick(space, 5, seed=1)], [v['name'] for v in first],
+    assert TT.is_eq([v.name for v in B.pick(space, 5, seed=1)], [v.name for v in first],
                     "the same sample every run")
-    assert TT.is_true([v['name'] for v in B.pick(space, 5, seed=2)] != [v['name'] for v in first],
+    assert TT.is_true([v.name for v in B.pick(space, 5, seed=2)] != [v.name for v in first],
                       "another seed, another sample")
     bigger = B.variant_space(r, opts, [r"x\Crowd_Head_Fox_md1.nif", r"x\Crowd_Head_Fox_md2.nif"])
-    kept = {v['name'] for v in B.pick(bigger, 5, seed=1)} & {v['name'] for v in first}
-    new = [v for v in B.pick(bigger, 5, seed=1) if v['name'] not in kept]
-    assert TT.is_true(all('_md2_' in v['name'] for v in new),
+    kept = {v.name for v in B.pick(bigger, 5, seed=1)} & {v.name for v in first}
+    new = [v for v in B.pick(bigger, 5, seed=1) if v.name not in kept]
+    assert TT.is_true(all('_md2_' in v.name for v in new),
                       "adding a head only swaps in some of the new head's variants")
 
 

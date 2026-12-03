@@ -8,7 +8,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 from fsfdata import game_data  # noqa: E402
 sys.path.insert(0, str(ROOT))
-import sf_tintbake  # noqa: E402
+from fsftools.tintbake.files import composite  # noqa: E402
 import uv_transfer  # noqa: E402
 
 CK = ROOT / 'tests' / 'fixtures' / 'ck_bake'
@@ -27,6 +27,6 @@ def read_ck_color(path):
 def test_colour_layers_match_the_ck():
     data = game_data()
     base, *layers = [uv_transfer.load_image(str(data / p)) for p in (SK3, DERM05, COMPLEX04)]
-    got = sf_tintbake.composite(base, [(image, None, 1.0) for image in layers])
+    got = composite(base, [(image, None, 1.0) for image in layers])
     error = np.abs(np.rint(got * 255) / 255 - read_ck_color(CK / '00005999_Color.dds'))
     assert error.max() < 0.01, error.max()
