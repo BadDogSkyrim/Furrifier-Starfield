@@ -30,7 +30,7 @@ import hashlib
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, NamedTuple, Optional
 
 import numpy as np
 
@@ -421,6 +421,22 @@ def race_list_edid(prefix: str, races, all_races, child: bool = False) -> str:
     return f'{base}_' + '_'.join(names)
 
 
+class HairJob(NamedTuple):
+    """One head and sex to fit hair to: every race (or every child race) wearing that head."""
+    prefix: str                      # the head's EditorID up to its sex (head_prefix)
+    sex: str                         # 'MALE' or 'FEMALE'
+    head: object                     # the head part
+    members: list                    # [(RACE record, RaceConfig)]
+    child: bool                      # fitting the child hairs, for the child races
+
+
+class HairGroup(NamedTuple):
+    """What the hair plugin gets for one head (adult or child): its races and fitted hairs."""
+    prefix: str
+    races: list                      # every race wearing the head
+    fitted: list                     # [Fitted]
+
+
 # The subrecords that can name one of the hair plugin's own records: an HDPT's race list (RNAM),
 # morph (MNAM) and extra part (HNAM), a list's entries (LNAM).
 OWN_REFS = ('RNAM', 'MNAM', 'LNAM', 'HNAM')
@@ -428,7 +444,7 @@ OWN_REFS = ('RNAM', 'MNAM', 'LNAM', 'HNAM')
 
 def write_records(path: Path, masters: List[str], groups, plugins, strings_for, author: str,
                   chargen: Optional[Dict] = None):
-    """Create or update the hair plugin. `groups`: (prefix, every race on that head, [Fitted]).
+    """Create or update the hair plugin. `groups`: [HairGroup].
     Its own hairs, morphs and race lists not in `groups` are removed, whichever race they were for:
     the hair plugin is the hair stage's alone. `chargen`: sex -> (the plugin the
     winning chargen list is in, [(FormID, the plugin it's in)]) (chargen_lists), which our override
@@ -508,10 +524,10 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
         subs.append(sub)
         return put('HDPT', f.edid, subs)
 
-    for prefix, all_races, fitted in groups:
+    for group in groups:
         lists = {}
-        for f in fitted:
-            name = race_list_edid(prefix, f.races, all_races, f.child)
+        for f in group.fitted:
+            name = race_list_edid(group.prefix, f.races, group.races, f.child)
             if name not in lists:
                 lists[name] = put('FLST', name, [SubRecord('LNAM', struct.pack('<I', out.ref_to(r)))
                                                  for r in sorted(f.races, key=lambda r: r.editor_id)])
@@ -521,7 +537,7 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
     for sex, (winner, entries) in sorted((chargen or {}).items()):
         fid = CHARGEN_LISTS[sex]
         rec = next((r for r in out if r.signature == 'FLST' and int(r.form_id.value) == fid), None)
-        hairs = [r for _, _, fitted in groups for f in fitted if f.sex == sex and not f.child
+        hairs = [r for group in groups for f in group.fitted if f.sex == sex and not f.child
                  for r in [existing[('HDPT', f.edid)]]]
         if not hairs:
             if rec is not None:
@@ -664,10 +680,11 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
     by_prefix: Dict[str, list] = {}
     child_by_prefix: Dict[str, list] = {}
     skipped, refit, kept = [], 0, 0
-    jobs = [(key, head, members, False) for key, (head, members) in sorted(groups.items())] + \
-        [(key, head, members, True) for key, (head, members) in sorted(child_groups.items())]
-    for (prefix, sex), head, members, child in jobs:
-        all_races = [r for r, _ in members]
+    jobs = [HairJob(prefix, sex, head, members, False) for (prefix, sex), (head, members) in sorted(groups.items())] + \
+        [HairJob(prefix, sex, head, members, True) for (prefix, sex), (head, members) in sorted(child_groups.items())]
+    for job in jobs:
+        prefix, sex, head, child = job.prefix, job.sex, job.head, job.child
+        all_races = [r for r, _ in job.members]
         into = child_by_prefix if child else by_prefix
         if child:
             if sex not in child_heads:
@@ -677,7 +694,7 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
             hairs, source_head, kinds = source_hairs(plugins, source_race, sex), source_heads[sex], tuple(MORPH_SUBS)
         candidates = []
         for hdpt in hairs:
-            takers = [r for r, cfg in members if wants(hdpt.editor_id, cfg.hair_include, cfg.hair_exclude)]
+            takers = [r for r, cfg in job.members if wants(hdpt.editor_id, cfg.hair_include, cfg.hair_exclude)]
             if not takers:
                 continue
             why = skip_reason(plugins, files, hdpt)
@@ -697,29 +714,29 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
         with Progress(f'Fitting {prefix} {sex} {what}', len(candidates)) as bar:
             for hdpt, takers in candidates:
                 f = plan_hair(plugins, hdpt, target, prefix, head_folder(head), sex, takers, child)
-                members = [f] + f.extras
+                pieces = [f] + f.extras
                 f.digest = _digest(FITTER_VERSION, ears_move_hair, source.digest, target.digest,
-                                   *[x for m in members for x in
+                                   *[x for m in pieces for x in
                                      [m.model, *[f'{s.signature}:{bytes(s.data).hex()}' for s in m.source.subrecords],
                                       *part_files(plugins, files, m.source)]])
                 fresh[f.edid] = f.digest
                 done = cache.is_current(
-                    f.edid, f.digest, [Path('Meshes') / m.model.replace('\\', '/') for m in members],
-                    [Path(v.replace('\\', '/')) / 'morph.dat' for m in members for v in m.morphs.values()])
+                    f.edid, f.digest, [Path('Meshes') / m.model.replace('\\', '/') for m in pieces],
+                    [Path(v.replace('\\', '/')) / 'morph.dat' for m in pieces for v in m.morphs.values()])
                 if done or dry_run:
                     kept += done
-                    for m in members:         # a kind with no keys wasn't written
+                    for m in pieces:         # a kind with no keys wasn't written
                         m.morphs = {k: v for k, v in m.morphs.items()
                                     if (out_dir / v.replace('\\', '/') / 'morph.dat').exists()}
                 else:
                     fit_hair(plugins, files, f, source, target, ears_move_hair)
-                    for gone in [g for m in members for g in m.gone]:
+                    for gone in [g for m in pieces for g in m.gone]:
                         (out_dir / gone).unlink(missing_ok=True)
-                    for rel, data in [x for m in members for x in m.files.items()]:
+                    for rel, data in [x for m in pieces for x in m.files.items()]:
                         dest = out_dir / rel
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         dest.write_bytes(data)
-                    cache.wrote(f.edid, f.digest, [rel for m in members for rel in m.files])
+                    cache.wrote(f.edid, f.digest, [rel for m in pieces for rel in m.files])
                     refit += 1
                     if verbose:
                         log(f'    {f.edid}: {f.stats}')
@@ -748,7 +765,7 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
             if stem not in tables:
                 tables[stem] = load_all_string_tables(Path(data_dir), stem)
             return tables[stem]
-    write_records(plugin_path, masters, [(p, a, f) for d in (by_prefix, child_by_prefix)
+    write_records(plugin_path, masters, [HairGroup(p, a, f) for d in (by_prefix, child_by_prefix)
                                          for p, (a, f) in sorted(d.items())],
                   plugins, strings_for, 'FSFTools hair fit',
                   chargen=chargen_lists(plugins, plugin_name, player_plugins(races, data_dir, plugins)))
