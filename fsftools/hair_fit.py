@@ -414,7 +414,7 @@ def _first_k(qi: np.ndarray, ri: np.ndarray, d2: np.ndarray, n: int, k: int):
 def _nearest(ref: np.ndarray, pts: np.ndarray, k: int, cell: Optional[float] = None) -> np.ndarray:
     """Indices of the k nearest `ref` points to each of `pts`, nearest first, ties by index.
 
-    A grid of cubes `cell` wide (default: about four ref points' spacing): a point's candidates are
+    A grid of cubes `cell` wide (default: about three ref points' spacing): a point's candidates are
     the ref points in the cubes within r of its own, for r = 1, 2, 4, 8. Every ref point outside
     those is at least r cubes away, so once its k-th nearest candidate is closer than that, they are
     its k nearest. Points still short after r = 8 are compared with every ref point."""
@@ -427,7 +427,7 @@ def _nearest(ref: np.ndarray, pts: np.ndarray, k: int, cell: Optional[float] = N
     if cell is None:
         extent = np.maximum(ref.max(0) - lo, 1e-9)
         area = 2 * (extent[0] * extent[1] + extent[1] * extent[2] + extent[0] * extent[2])
-        cell = 2 * float(np.sqrt(area / len(ref)))      # twice the spacing, as if over its box
+        cell = 3 * float(np.sqrt(area / len(ref)))      # three spacings, as if over its box (fastest on heads)
         cell = max(cell, 1e-6)
     rc = np.floor((ref - lo) / cell).astype(np.int64)
     pc = np.floor((pts - lo) / cell).astype(np.int64)
@@ -457,10 +457,14 @@ def _nearest(ref: np.ndarray, pts: np.ndarray, k: int, cell: Optional[float] = N
         if not qs:
             continue
         qi, ri = np.concatenate(qs), np.concatenate(rs)
-        idx, dist = _first_k(qi, ri, _d2(pts[todo][qi], ref[ri]), len(todo), k)
+        d2 = _d2(pts[todo][qi], ref[ri])
         # A ref point outside the searched cubes is more than r cubes away along some axis, wherever
-        # in its own cube the point is. The margin keeps rounding at a cube's edge out of it.
-        done = dist[:, -1] < (r * cell) ** 2 * (1 - 1e-9)
+        # in its own cube the point is (the margin keeps rounding at a cube's edge out of it). So a
+        # point is done once k candidates are nearer than that, and nothing further away can be
+        # among them: those candidates aren't sorted.
+        near = d2 < (r * cell) ** 2 * (1 - 1e-9)
+        idx, dist = _first_k(qi[near], ri[near], d2[near], len(todo), k)
+        done = np.isfinite(dist[:, -1])
         out[todo[done]] = idx[done]
         todo = todo[~done]
     for s in range(0, len(todo), 64):        # the rest: every ref point
@@ -672,7 +676,11 @@ def transfer(key: Key, src: Sources, head: Shape, part: Shape) -> Key:
     turned from the head's shape space through bone space into the part's."""
     def carry(a):
         bone = head.to_bone(a) - head.to_bone(np.zeros((1, 3)))       # vectors: no translation
-        mean = (bone[src.index] * src.weight[..., None]).sum(1)
+        # A key moves few head vertices. A part vertex none of whose sources move gets exactly 0
+        # (its sources' bone rows are t - t), so only the others are summed: the same bits, less work.
+        live = np.any(a != 0, axis=1)[src.index].any(1)
+        mean = np.zeros((len(src.index), 3))
+        mean[live] = (bone[src.index[live]] * src.weight[live][..., None]).sum(1)
         return part.to_shape(mean)
     return Key(carry(key.pos), carry(key.normal), carry(key.tangent))
 
