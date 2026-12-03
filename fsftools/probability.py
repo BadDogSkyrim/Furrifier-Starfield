@@ -2,7 +2,7 @@
 import hashlib
 from typing import Dict, Optional, Tuple
 
-from fsftools.config import SchemeConfig, RaceConfig
+from fsftools.config import HUMAN, SchemeConfig, RaceConfig
 
 
 class RaceAssigner:
@@ -52,7 +52,7 @@ class RaceAssigner:
         if npc_editorid in self.scheme.npc_assignments:
             race_edid = self.scheme.npc_assignments[npc_editorid]
             self.why[npc_editorid] = 'pinned'
-            if race_edid == '_HUMAN':
+            if race_edid == HUMAN:
                 return None
             return (race_edid, self._pick_breed(npc_editorid, race_edid))
 
@@ -70,7 +70,7 @@ class RaceAssigner:
         if not weights:
             return None
         race_edid = _weighted_pick(npc_editorid, weights)
-        if race_edid is None or race_edid == '_HUMAN':
+        if race_edid is None or race_edid == HUMAN:
             return None
         breed = self._pick_breed(npc_editorid, race_edid)
         return (race_edid, breed)
@@ -100,7 +100,7 @@ class RaceAssigner:
             race = _weighted_pick(seed, weights) if weights else None
             why = f'{key}: hashed, as {adults[0]}'
         self.why[edid] = why
-        if race is None or race == '_HUMAN':
+        if race is None or race == HUMAN:
             return None
         return (race, self._pick_breed(seed, race))
 

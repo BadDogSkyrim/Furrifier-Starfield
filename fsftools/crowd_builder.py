@@ -43,12 +43,12 @@ from typing import Dict, List, Optional
 from esplib.record import SubRecord, _make_flags
 from esplib.utils import FormID
 
+from fsftools.config import HUMAN    # a crowd share kept human
 from fsftools.errors import FurrifyError
 from fsftools.records import KIND_SIMPLE, u32, zstr
 from fsftools.load_order import winning_records
 
 CROWD_RACE = 'HumanCrowdRace'
-HUMAN = '_HUMAN'
 MAX_ENTRIES = 255                    # a leveled list's entry count is one byte
 BODIES = ('average', 'thin', 'overweight')
 BODY_EDID = {'average': '', 'thin': '_Thin', 'overweight': '_Overweight'}   # vanilla's EDID style

@@ -110,7 +110,7 @@ def all_fox(tmp_path_factory, game):
 
 @pytest.fixture(scope='module')
 def mixed(tmp_path_factory, game):
-    out, proc = run(tmp_path_factory.mktemp('mixed'), 'a', scheme(('FSFFoxRace', 40), ('_HUMAN', 60)))
+    out, proc = run(tmp_path_factory.mktemp('mixed'), 'a', scheme(('FSFFoxRace', 40), ('HumanRace', 60)))
     assert proc.returncode == 0, proc.stdout + proc.stderr
     return Output(out, game)
 
@@ -366,7 +366,7 @@ def test_human_branch_uses_all_of_vanillas_lists(mixed):
 
 def test_keep_hair_gives_furry_heads_the_outfit_s_hair(tmp_path, game):
     """--keep-hair: each race's entry is a Use All of its head list and the outfit's own hair list."""
-    out, proc = run(tmp_path, 'hair', scheme(('FSFFoxRace', 40), ('_HUMAN', 60)), '--keep-hair')
+    out, proc = run(tmp_path, 'hair', scheme(('FSFFoxRace', 40), ('HumanRace', 60)), '--keep-hair')
     assert proc.returncode == 0, proc.stdout + proc.stderr
     output = Output(out, game)
     mix = output.by_edid('LVLI', 'FSF_LL_Crowd_Mix_Heads_Thin_Hairs_NoHats')
@@ -379,7 +379,7 @@ def test_keep_hair_gives_furry_heads_the_outfit_s_hair(tmp_path, game):
 
 
 def test_all_human_changes_nothing(tmp_path, game):
-    out, proc = run(tmp_path, 'human', scheme(('_HUMAN', 100)))
+    out, proc = run(tmp_path, 'human', scheme(('HumanRace', 100)))
     assert proc.returncode == 0, proc.stdout + proc.stderr
     from esplib import Plugin
     plugin = Plugin.load(str(out))
@@ -557,6 +557,6 @@ def test_named_npcs_follow_relative_weights(tmp_path):
     all_fox = count(scheme(('FSFFoxRace', 40)))
     assert 'HUMAN' not in all_fox
     total = all_fox['FSFFoxRace']
-    forty = count(scheme(('FSFFoxRace', 40), ('_HUMAN', 60)))
+    forty = count(scheme(('FSFFoxRace', 40), ('HumanRace', 60)))
     assert forty['FSFFoxRace'] + forty['HUMAN'] == total
     assert 0.35 < forty['FSFFoxRace'] / total < 0.45, forty

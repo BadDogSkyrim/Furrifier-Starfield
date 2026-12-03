@@ -5,8 +5,10 @@ The scheme says which NPCs become which race, and how the furrifier runs. It liv
 checked when the run starts: an unknown table or key, a weight that isn't a number, or a race or
 class that doesn't exist stops the run with every mistake listed.
 
-Weights are relative: 40 and 60 are 40% and 60%, and a race alone means all of them. `_HUMAN` is
-the vanilla human: give it a weight to leave some NPCs human, or pin an NPC to it.
+Weights are relative: 40 and 60 are 40% and 60%, and a race alone means all of them. `HumanRace`
+means "leave it human": give it a weight to leave some NPCs human, or pin an NPC to it. Nothing is
+written for such an NPC, so it stays exactly as vanilla has it, and a child stays `ChildRace`.
+(`_HUMAN`, the older spelling, still works.)
 
 ## Which race
 
@@ -18,7 +20,7 @@ The default weights: for crowds, and for any class with no `[[class_probabilitie
 [proportions]
 FSFFoxRace = 100
 FSFHyenaRace = 100
-_HUMAN = 20
+HumanRace = 20
 ```
 
 ### `[[class_probabilities]]`
@@ -35,7 +37,7 @@ FSFHyenaRace = 60
 
 ### `[npc_assignments]`
 
-Pins: an NPC always gets this race, and so does its family. `_HUMAN` keeps it human.
+Pins: an NPC always gets this race, and so does its family. `HumanRace` keeps it human.
 
 ```toml
 [npc_assignments]

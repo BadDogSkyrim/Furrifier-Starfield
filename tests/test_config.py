@@ -164,20 +164,36 @@ def test_an_exclude_table(tmp_path):
 
 def test_scheme_names_are_checked_against_the_races_and_classes(tmp_path):
     from fsftools.config import check_names
-    s = scheme(tmp_path, 'exclude_npcs = ["Gone"]\n[proportions]\nR = 1\nTypoRace = 1\n_HUMAN = 1\n'
+    s = scheme(tmp_path, 'exclude_npcs = ["Gone"]\n[proportions]\nR = 1\nTypoRace = 1\nHumanRace = 1\n'
                          '[[class_probabilities]]\nclass = "CLASS_NOPE"\nR = 1\n'
-                         '[npc_assignments]\nA = "OtherTypo"\nH = "_HUMAN"\n'
+                         '[npc_assignments]\nA = "OtherTypo"\nH = "HumanRace"\n'
                          '[npcs.Gone]\nskin_tone = 1\n')
     problems = check_names(s, {'R': race(tmp_path, '')}, {'CLASS_CITIZEN', 'CLASS_SKIP'})
     text = '\n'.join(problems)
     for word in ('TypoRace', 'CLASS_NOPE', 'OtherTypo', 'Gone'):
         assert word in text, (word, problems)
-    assert not any(p.startswith(('[proportions]: _HUMAN', "H's race")) for p in problems), problems
+    assert not any(p.startswith(('[proportions]: HumanRace', "H's race")) for p in problems), problems
 
 
 def test_a_human_pin_outside_a_family_stays_human(tmp_path):
     from fsftools.config import SchemeConfig
     from fsftools.probability import RaceAssigner
-    s = SchemeConfig(proportions={'R': 100}, npc_assignments={'H': '_HUMAN'})
+    s = SchemeConfig(proportions={'R': 100}, npc_assignments={'H': 'HumanRace'})
     a = RaceAssigner(s, {'R': race(tmp_path, '')})
     assert a.assign('H', 'CLASS_CITIZEN') is None and a.assign('X', 'CLASS_CITIZEN')[0] == 'R'
+
+
+def test_the_old_human_spelling_reads_as_humanrace(tmp_path):
+    """_HUMAN, the scheme's word for "leave it human" until 2026-12-03, still works; a table that
+    weighs both spellings is a mistake."""
+    import pytest
+    from fsftools.errors import FurrifyError
+    s = scheme(tmp_path, '[proportions]\nR = 1\n_HUMAN = 3\n'
+                         '[[class_probabilities]]\nclass = "CLASS_X"\n_HUMAN = 2\n'
+                         '[npc_assignments]\nH = "_HUMAN"\n[npcs.D]\nrace = "_HUMAN"\n')
+    assert s.proportions == {'R': 1, 'HumanRace': 3}
+    assert s.class_probabilities['CLASS_X'] == {'HumanRace': 2}
+    assert s.npc_assignments == {'H': 'HumanRace', 'D': 'HumanRace'}
+    assert s.npcs['D'].race == 'HumanRace'
+    with pytest.raises(FurrifyError, match='same'):
+        scheme(tmp_path, '[proportions]\nHumanRace = 1\n_HUMAN = 3\n')

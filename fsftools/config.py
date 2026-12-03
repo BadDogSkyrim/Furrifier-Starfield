@@ -101,7 +101,7 @@ def _design(edid: str, raw) -> NpcDesign:
 class SchemeConfig:
     """User-editable probability and assignment settings."""
     proportions: Dict[str, int] = field(default_factory=dict)
-    # race_editorid or _HUMAN -> relative weight: crowds, and any class with no row of its own
+    # race_editorid or HumanRace -> relative weight: crowds, and any class with no row of its own
     class_probabilities: Dict[str, Dict[str, int]] = field(default_factory=dict)
     # class_name -> {race_editorid: weight, ...}
     npc_assignments: Dict[str, str] = field(default_factory=dict)
@@ -121,7 +121,14 @@ class SchemeConfig:
 
 SCHEME_KEYS = {'exclude_npcs', 'exclude', 'proportions', 'class_probabilities', 'npc_assignments',
                'families', 'aliases', 'parents', 'npcs', 'run'}
-HUMAN = '_HUMAN'      # in weights and pins: leave the NPC a vanilla human
+# In weights and pins: leave the NPC as vanilla has it. Nothing is written for it, so a child stays
+# ChildRace. _HUMAN is the older spelling, read as HumanRace.
+HUMAN = 'HumanRace'
+OLD_HUMAN = '_HUMAN'
+
+
+def _human(name):
+    return HUMAN if name == OLD_HUMAN else name
 
 
 def _weights(table, where: str, problems: List[str]) -> Dict[str, int]:
@@ -135,7 +142,10 @@ def _weights(table, where: str, problems: List[str]) -> Dict[str, int]:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
             problems.append(f"{where}: {race} = {value!r} must be a weight, a number from 0")
             continue
-        out[race] = int(value)
+        if _human(race) in out:
+            problems.append(f"{where}: {HUMAN} and {OLD_HUMAN} are the same; give one weight")
+            continue
+        out[_human(race)] = int(value)
     return out
 
 
@@ -163,7 +173,7 @@ def load_scheme(path: Path) -> SchemeConfig:
         cfg.class_probabilities[cls] = _weights({k: v for k, v in entry.items() if k != 'class'},
                                                 f"[[class_probabilities]] {cls}", problems)
 
-    cfg.npc_assignments = dict(raw.get('npc_assignments', {}))
+    cfg.npc_assignments = {k: _human(v) for k, v in raw.get('npc_assignments', {}).items()}
     cfg.families = {k: list(v) for k, v in raw.get('families', {}).items()}
     cfg.aliases = {k: list(v) for k, v in raw.get('aliases', {}).items()}
     exclude = raw.get('exclude', {})
@@ -185,6 +195,7 @@ def load_scheme(path: Path) -> SchemeConfig:
         if design.race is not None:
             if edid in cfg.npc_assignments:
                 problems.append(f"{edid} has a race in both [npc_assignments] and [npcs.{edid}]: keep one")
+            design.race = _human(design.race)
             cfg.npc_assignments[edid] = design.race
 
     if problems:
@@ -194,10 +205,10 @@ def load_scheme(path: Path) -> SchemeConfig:
 
 def check_names(scheme: SchemeConfig, races: Dict[str, 'RaceConfig'], classes) -> List[str]:
     """The scheme's names against what they name: races in the weights and pins are race TOMLs
-    (or _HUMAN), classes are builtin.toml's, and a designed NPC isn't excluded."""
+    (or HumanRace), classes are builtin.toml's, and a designed NPC isn't excluded."""
     problems = []
     known = set(races) | {HUMAN}
-    have = f"the races are {', '.join(sorted(races)) or 'none'} (and {HUMAN})"
+    have = f"the races are {', '.join(sorted(races)) or 'none'} (and {HUMAN}, to leave it human)"
 
     def race_names(names, where):
         for name in names:
