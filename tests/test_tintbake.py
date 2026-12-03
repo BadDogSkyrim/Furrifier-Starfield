@@ -523,14 +523,7 @@ def TEST_SF_TINTBAKE_TINT_PLUGIN():
 
     class Sub:
         def __init__(self, v):
-            self.v = v
-            self.size = 4 if isinstance(v, int) else len(v) + 1
-
-        def get_string(self):
-            return self.v
-
-        def get_uint32(self):
-            return self.v
+            self.data = v.to_bytes(4, 'little') if isinstance(v, int) else v.encode() + b'\0'
 
     class Rec:
         def __init__(self, edid, kind, tnam):
@@ -551,7 +544,7 @@ def TEST_SF_TINTBAKE_TINT_PLUGIN():
     avm[(R.AVM_SIMPLE, 'Complexion1')] = hyena
     avm.by_edid[hyena.editor_id] = hyena
     fox = Rec('SimpleGroup_Complexion1', R.AVM_SIMPLE, 'Complexion1')
-    B.overlay_avm(avm, Plug(fox))
+    avm.lay_over(Plug(fox))
     assert TT.is_true(avm[(R.AVM_SIMPLE, 'Complexion1')] is fox, "the race's own group wins by name")
     assert TT.is_true(avm.by_edid['SimpleGroup_Complexion1'] is fox, "and by editor ID")
 

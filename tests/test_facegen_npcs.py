@@ -20,7 +20,7 @@ from fsfdata import RACES, game_data  # noqa: E402
 from fsftools import facegen  # noqa: E402
 from fsftools.config import load_races  # noqa: E402
 from fsftools.furrify_npc import change_from_npc  # noqa: E402
-from fsftools.plugin_loader import load_order_for_plugin, load_plugins  # noqa: E402
+from fsftools.load_order import load_plugins, order_for_plugin  # noqa: E402
 from fsftools.race_data import RaceAppearance, avm_index, race_avm, tint_plugin_path  # noqa: E402
 from make_test_plugin import FIRST_ID, NPCS  # noqa: E402
 from test_facegen import decode_png, mesh_paths, shape_names, without_shape_flag  # noqa: E402
@@ -43,7 +43,7 @@ def ck_file(rel):
 @pytest.fixture(scope='module')
 def baked():
     data = game_data()
-    order = load_order_for_plugin(data, 'FSFTest.esm')
+    order = order_for_plugin(data, 'FSFTest.esm')
     plugins = load_plugins(data, order)
     base = avm_index(plugins, order)
     appearances = {}

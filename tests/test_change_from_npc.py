@@ -12,14 +12,14 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from fsfdata import game_data  # noqa: E402
 from fsftools.furrify_npc import change_from_npc  # noqa: E402
-from fsftools.plugin_loader import load_order_for_plugin, load_plugins  # noqa: E402
+from fsftools.load_order import load_plugins, order_for_plugin  # noqa: E402
 from make_test_plugin import FEMALE_PARTS, HUMANS, MALE_PARTS, NPCS  # noqa: E402
 
 
 @pytest.fixture(scope='module')
 def plugins():
     data = game_data()
-    return load_plugins(data, load_order_for_plugin(data, 'FSFTest.esm'))
+    return load_plugins(data, order_for_plugin(data, 'FSFTest.esm'))
 
 
 @pytest.mark.parametrize('spec', NPCS, ids=[n[0] for n in NPCS])

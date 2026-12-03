@@ -13,20 +13,38 @@ from fsftools.config import RaceConfig
 from fsftools.records import (FLAG_EXTRA_PART, FLAG_FEMALE, FLAG_MALE, FLAG_PLAYABLE, KIND_COMPLEX,
                               KIND_MODULATION, KIND_SIMPLE, PART_FACIAL_HAIR)
 
-def _add_avmds(index, plugin):
-    for rec in plugin.get_records_by_signature('AVMD'):
-        tnam, mnam = rec.get_subrecord('TNAM'), rec.get_subrecord('MNAM')
-        if tnam is not None and mnam is not None and len(mnam.data) == 4:
-            index[(struct.unpack('<I', mnam.data)[0], records.text(tnam))] = rec
+
+class AvmIndex(dict):
+    """AVMD groups by (kind, TNAM), plus `by_edid`, the same groups by EditorID (what a Complex
+    entry's VNAM names). A name is unique only within a kind (ComplexionMask1 is both a Simple and
+    a Modulation group), so the kind is part of the key."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.by_edid = dict(getattr(args[0], 'by_edid', {})) if args else {}
+
+    def copy(self) -> 'AvmIndex':
+        return AvmIndex(self)
+
+    def lay_over(self, plugin) -> None:
+        """Add a plugin's groups; its names win."""
+        for rec in plugin.get_records_by_signature('AVMD'):
+            tnam, mnam = rec.get_subrecord('TNAM'), rec.get_subrecord('MNAM')
+            name = records.text(tnam)
+            if name and mnam is not None and len(mnam.data) == 4:
+                self[(records.read_u32(mnam), name)] = rec
+            if rec.editor_id:
+                self.by_edid[rec.editor_id] = rec
 
 
-def avm_index(plugins, order: List[str]) -> Dict[Tuple[int, str], object]:
-    """Every AVMD group by (kind, TNAM). Groups resolve by name, and a later plugin wins."""
-    index = {}
-    for name in order:
-        plugin = plugins.get_plugin(name)
+def avm_index(plugins, order: Optional[List[str]] = None) -> AvmIndex:
+    """Every AVMD group in the load order (or in `order`'s plugins); a later plugin wins. AVMD
+    groups are found by name, never by FormID."""
+    sources = plugins if order is None else [plugins.get_plugin(n) for n in order]
+    index = AvmIndex()
+    for plugin in sources:
         if plugin is not None:
-            _add_avmds(index, plugin)
+            index.lay_over(plugin)
     return index
 
 
@@ -51,12 +69,12 @@ def without_tint_plugins(order: List[str], tint_plugins) -> List[str]:
     return [n for n in order if n.lower() not in names]
 
 
-def race_avm(base: Dict, tint_plugin) -> Dict:
+def race_avm(base: AvmIndex, tint_plugin) -> AvmIndex:
     """`base` (the load order's groups) with a race's tint plugin's groups over it."""
     if tint_plugin is None:
         return base
-    index = dict(base)
-    _add_avmds(index, tint_plugin)
+    index = AvmIndex(base)
+    index.lay_over(tint_plugin)
     return index
 
 

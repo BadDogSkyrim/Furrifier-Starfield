@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 from fsfdata import BUILTIN, RACES, SCHEME, game_data  # noqa: E402
 sys.path.insert(0, str(ROOT))
 from fsftools.formid_remap import Remapper, defining_plugin, remap_npc  # noqa: E402
-from fsftools.plugin_loader import load_full_order  # noqa: E402
+from fsftools.load_order import active_order  # noqa: E402
 from fsftools.string_table import load_all_string_tables  # noqa: E402
 
 NPCS = ['UC_NA_Muria', 'UC_CY_TrackersAllianceAgent', 'SFBGS001_LvlVaruun_BECrew_Crew',
@@ -254,7 +254,7 @@ class FullGame:
 @pytest.fixture(scope='module')
 def game():
     data = game_data()
-    return FullGame(data, [n for n in load_full_order(data) if n.lower() != 'fsfnpc.esm'])
+    return FullGame(data, [n for n in active_order(data) if n.lower() != 'fsfnpc.esm'])
 
 
 @pytest.fixture(scope='module')

@@ -78,7 +78,7 @@ def _race_ids(plugins, flst) -> set:
 def source_hairs(plugins, race, sex: str) -> List:
     """Playable hair parts the race can wear, for one sex, in EditorID order. Extra parts aren't
     listed: they come with the hair that names them."""
-    from fsftools.plugin_loader import winning_records
+    from fsftools.load_order import winning_records
     out = []
     want = int(race.form_id.value)
     for h in winning_records(plugins, 'HDPT'):
@@ -100,7 +100,7 @@ def child_hairs(plugins, race) -> List:
     """The hair parts a child race wears, in EditorID order. Vanilla's child hairs carry no sex
     flags and two aren't Playable (NPCs only), so neither is asked for. Extra parts come with their
     hair."""
-    from fsftools.plugin_loader import winning_records
+    from fsftools.load_order import winning_records
     out = []
     want = int(race.form_id.value)
     for h in winning_records(plugins, 'HDPT'):

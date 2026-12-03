@@ -48,10 +48,11 @@ Exit code is 1 if any texture failed to convert.
 import argparse
 import collections
 import os
-import shutil
 import struct
 import subprocess
 import sys
+
+from fsftools.texconv import find_texconv
 
 DEFAULT_COLOR_FORMAT = 'BC7_UNORM_SRGB'
 
@@ -137,24 +138,9 @@ OFF_PF_FLAGS, OFF_FOURCC, OFF_BITCOUNT, OFF_RMASK = 80, 84, 88, 92
 OFF_CAPS, OFF_DXGI, OFF_ALPHA_MODE = 108, 128, 144
 DXGI_R8G8B8A8_UNORM_SRGB = 29
 
-FALLBACK_TEXCONV = [
-    r'C:\Modding\Tools\[Xmh] Tools\Utils\texconv.exe',
-    r'C:\Modding\GitTools\xEdit\Edit Scripts\Texconvx64.exe',
-]
-
 # texconv's command line takes many files at once; keep each batch well under the Windows
 # command-line limit.
 BATCH = 40
-
-
-def find_texconv(given):
-    if given:
-        return given if os.path.isfile(given) else None
-    for candidate in (os.environ.get('TEXCONV'), shutil.which('texconv'),
-                      *FALLBACK_TEXCONV):
-        if candidate and os.path.isfile(candidate):
-            return candidate
-    return None
 
 
 def shown(path):

@@ -201,11 +201,11 @@ def test_a_tint_plugin_in_its_own_folder_reads(tmp_path):
     from types import SimpleNamespace
     from fsftools import formids
     from fsftools.hair_stage import chargen_lists, player_plugins
-    from fsftools.plugin_loader import load_order_for_plugin, load_plugins
+    from fsftools.load_order import load_plugins, order_for_plugin
     alone = tmp_path / 'FSFPlayer_Fox'
     alone.mkdir()
     shutil.copy2(Path(game_data()) / 'FSFPlayer_FOX.esm', alone / 'FSFPlayer_FOX.esm')
-    plugins = load_plugins(game_data(), load_order_for_plugin(game_data(), 'FSF.esm'))
+    plugins = load_plugins(game_data(), order_for_plugin(game_data(), 'FSF.esm'))
     players = player_plugins([SimpleNamespace(tint_plugin=str(alone / 'FSFPlayer_FOX.esm'))], game_data(),
                              plugins)
     refs = [(sr, rec) for rec in players[0].get_records_by_signature('FLST') for sr in rec.get_subrecords('LNAM')]
@@ -218,7 +218,8 @@ def test_a_tint_plugin_in_its_own_folder_reads(tmp_path):
 def test_every_reference_resolves_through_the_load_order(output):
     """Read back by esplib through the load order, every NPC head part is an HDPT and every
     override names its own record: the encoding read as the game reads it."""
-    from fsftools.plugin_loader import load_plugins, use_plugin_file
+    from fsftools.load_order import load_plugins
+    from fsftools.plugin_loader import use_plugin_file
     out, masters, _, _ = output
     order = [m for m in masters if not (out.parent / m).is_file()]
     ps = load_plugins(game_data(), order)

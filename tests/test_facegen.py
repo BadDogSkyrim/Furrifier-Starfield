@@ -19,7 +19,7 @@ from fsfdata import BUILTIN, RACES, SCHEME, game_data  # noqa: E402
 sys.path.insert(0, str(ROOT))
 from fsftools import facegen, records  # noqa: E402
 import tt  # noqa: E402
-from fsftools.plugin_loader import load_order_for_plugin, load_plugins  # noqa: E402
+from fsftools.load_order import load_plugins, order_for_plugin  # noqa: E402
 
 CK = ROOT / 'tests' / 'fixtures' / 'ck_bake'
 DERM05 = r'Textures\Actors\FSFFox\faces\chargen\postblenddetails\dermaesthetic\male_fox_derm05_color.dds'
@@ -34,7 +34,7 @@ NO_COLOR = b'\0\0\0\0'
 @pytest.fixture(scope='module')
 def world():
     data = game_data()
-    order = load_order_for_plugin(data, 'FSF.esm')
+    order = order_for_plugin(data, 'FSF.esm')
     return dict(data=data, plugins=load_plugins(data, order))
 
 
@@ -193,8 +193,8 @@ def test_colour_file_has_the_cks_layout(tmp_path):
 def decode_png(path, work):
     """A DDS's pixels through texconv, which reads every format the bake writes."""
     from PIL import Image
-    import sf_texconv
-    subprocess.run([sf_texconv.find_texconv(None), '-nologo', '-y', '-ft', 'png', '-f', 'R8G8B8A8_UNORM',
+    from fsftools.texconv import find_texconv
+    subprocess.run([find_texconv(), '-nologo', '-y', '-ft', 'png', '-f', 'R8G8B8A8_UNORM',
                     '-o', str(work), str(path)], capture_output=True, text=True)
     return np.asarray(Image.open(Path(work) / (Path(path).stem + '.png')).convert('RGB'), np.float64)
 
@@ -396,7 +396,7 @@ def test_normals_of_npcs_sharing_a_local_id_stay_apart(tmp_path):
     0x800), so their maps share a file name in different plugin folders. The scratch PNGs were
     named after the file, so in one texconv batch the second overwrote the first."""
     from PIL import Image
-    import sf_texconv
+    from fsftools.texconv import find_texconv
     a = np.zeros((64, 64, 3), np.float32) + (255, 128, 0)
     b = np.zeros((64, 64, 3), np.float32) + (0, 128, 255)
     dests = [tmp_path / 'A.esm' / '00000800_Normal.dds', tmp_path / 'B.esm' / '00000800_Normal.dds']
@@ -407,7 +407,7 @@ def test_normals_of_npcs_sharing_a_local_id_stay_apart(tmp_path):
     facegen.write_normals([(dests[0], a), (dests[1], b)], work)
     reds = []
     for d in dests:
-        subprocess.run([sf_texconv.find_texconv(None), '-nologo', '-y', '-ft', 'png', '-f', 'R8G8B8A8_UNORM',
+        subprocess.run([find_texconv(), '-nologo', '-y', '-ft', 'png', '-f', 'R8G8B8A8_UNORM',
                         '-o', str(tmp_path), str(d)], check=True, capture_output=True)
         reds.append(np.asarray(Image.open(tmp_path / '00000800_Normal.png'))[..., 0].mean())
     assert reds[0] > reds[1] + 100, reds

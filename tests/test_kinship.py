@@ -110,9 +110,9 @@ def test_different_vanilla_beards_get_different_furry_ones():
 def game():
     from fsftools.classify import Classifier
     from fsftools.kinship import collect_people
-    from fsftools.plugin_loader import load_full_order, load_plugins
+    from fsftools.load_order import active_order, load_plugins
     data = game_data()
-    order = [n for n in load_full_order(data) if not n.lower().startswith('fsf')]
+    order = [n for n in active_order(data) if not n.lower().startswith('fsf')]
     plugins = load_plugins(data, order)
     builtin = load_builtin(BUILTIN)
     people, _ = collect_people(plugins, order, Classifier(builtin.rules), data)

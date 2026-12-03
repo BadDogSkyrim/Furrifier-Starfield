@@ -76,7 +76,8 @@ def hair_only(out: Path, races: Path):
 
 def records(path: Path):
     from esplib import Plugin
-    Plugin._load_string_tables = lambda self: None
+    from fsftools.load_order import no_string_tables
+    no_string_tables()
     p = with_kinds(Plugin.load(str(path)))
     return p, {(r.signature, r.editor_id): r for r in p}
 
@@ -264,7 +265,8 @@ def test_a_plugin_numbered_past_the_light_range_is_repaired(fitted):
     from esplib.utils import FormID
     tmp, out, _ = fitted
     path = out / 'FSFHair.esm'
-    Plugin._load_string_tables = lambda self: None
+    from fsftools.load_order import no_string_tables
+    no_string_tables()
     from fsftools import formids
     plugin = with_kinds(Plugin.load(str(path)))
     old = plugin.full_master_count() << 24        # as FSFTools numbered its own records then

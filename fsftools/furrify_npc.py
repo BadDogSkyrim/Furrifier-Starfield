@@ -66,7 +66,7 @@ def plan_individual_furrification(npc_rec, appearance: RaceAppearance, breed_nam
     design: its scheme design (config.NpcDesign). The caller has already put its race, breed,
     phenotype and skin tone in the arguments; the rest is used here in place of the rolls. Every
     mistake in it is gathered into one DesignError. plugins: the load order, for a designed hair."""
-    from fsftools.plugin_loader import npc_sex
+    from fsftools.load_order import npc_sex
 
     edid = npc_rec.editor_id or ''
     sex = npc_sex(npc_rec)
@@ -385,7 +385,7 @@ def change_from_npc(npc, plugins) -> NpcChange:
     """The appearance an NPC's record already has, as an NpcChange: what the FaceGen bake needs to
     bake it as it stands (a chargen preset, say). Reads the race, tone, head parts, the Simple tint
     layers, the phenotype and the morph groups, in the layout plugin_writer writes."""
-    from fsftools.plugin_loader import npc_sex
+    from fsftools.load_order import npc_sex
     race = plugins.resolve_reference(npc, 'RNAM')
     if race is None:
         raise ValueError(f"{npc.editor_id}: its race doesn't resolve")

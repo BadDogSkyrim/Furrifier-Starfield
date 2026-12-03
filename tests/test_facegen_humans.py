@@ -18,7 +18,7 @@ from fsfdata import game_data  # noqa: E402
 from fsftools import facegen  # noqa: E402
 from fsftools.config import load_races  # noqa: E402
 from fsftools.furrify_npc import change_from_npc  # noqa: E402
-from fsftools.plugin_loader import load_order_for_plugin, load_plugins  # noqa: E402
+from fsftools.load_order import load_plugins, order_for_plugin  # noqa: E402
 from fsftools.race_data import RaceAppearance, avm_index  # noqa: E402
 from make_test_plugin import FIRST_ID, HUMANS, NPCS  # noqa: E402
 from test_facegen import decode_png, mesh_paths, shape_names  # noqa: E402
@@ -33,7 +33,7 @@ FCTP = facegen.DEFAULT_FCTP
 @pytest.fixture(scope='module')
 def baked():
     data = game_data()
-    order = load_order_for_plugin(data, 'FSFTest.esm')
+    order = order_for_plugin(data, 'FSFTest.esm')
     plugins = load_plugins(data, order)
     base = avm_index(plugins, order)
     appearances = {e: RaceAppearance(c, plugins, base, VANILLA) for e, c in load_races(RACES).items()}

@@ -186,7 +186,7 @@ class Names:
 
 
 def person(npc, plugins, names: Names, child: bool, cls: str) -> Person:
-    from fsftools.plugin_loader import npc_sex
+    from fsftools.load_order import npc_sex
     acbs = npc.get_subrecord('ACBS')
     flags = struct.unpack_from('<I', bytes(acbs.data), 0)[0] if acbs is not None else 0
     beard = None

@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from fsfdata import RACES, game_data  # noqa: E402
 from fsftools.config import _load_one_race  # noqa: E402
 from fsftools.furrify_npc import _plan_head_parts  # noqa: E402
-from fsftools.plugin_loader import load_order_for_plugin, load_plugins  # noqa: E402
+from fsftools.load_order import load_plugins, order_for_plugin  # noqa: E402
 from fsftools.race_data import RaceAppearance  # noqa: E402
 
 FOX_MALE = {'FSFFox_Male_Ruff01', 'FSFFox_Male_Ruff02', 'FSFFox_Male_Ruff03', 'FSFFox_Male_Ruff04',
@@ -28,7 +28,7 @@ FOX_FEMALE = {'FSFFox_Fem_Ruff01', 'FSFFox_Fem_Ruff02', 'FSFFox_Fem_Ruff03'}
 @pytest.fixture(scope='module')
 def plugins():
     data = game_data()
-    return load_plugins(data, load_order_for_plugin(data, 'FSFPlayer_FOX.esm'))
+    return load_plugins(data, order_for_plugin(data, 'FSFPlayer_FOX.esm'))
 
 
 def facial_hair(plugins, editorid, crowd=None, **chances):

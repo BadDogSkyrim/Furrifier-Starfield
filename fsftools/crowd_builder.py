@@ -45,7 +45,7 @@ from esplib.utils import FormID
 
 from fsftools.errors import FurrifyError
 from fsftools.records import KIND_SIMPLE, u32, zstr
-from fsftools.plugin_loader import winning_records
+from fsftools.load_order import winning_records
 
 CROWD_RACE = 'HumanCrowdRace'
 HUMAN = '_HUMAN'
@@ -426,8 +426,8 @@ class CrowdBuilder:
     # -- addons and armors
 
     def _head_name(self, nif):
-        import sf_tintbake
-        return sf_tintbake.split_body(os.path.splitext(os.path.basename(nif))[0])[0].lower()
+        from fsftools.bodies import split_body
+        return split_body(os.path.splitext(os.path.basename(nif))[0])[0].lower()
 
     def _source_addon(self, plugin, nif, sex, need_morph=False):
         """The race plugin's addon whose model for `sex` is this head or beard, any body type."""
@@ -464,16 +464,17 @@ class CrowdBuilder:
         if not dat.exists():
             self.notes.append(f"{mrph.editor_id}: no morph.dat in {folder}")
             return
-        import sf_racecheck
+        from fsftools.game_paths import mesh_rel
         from pyn.pynifly import NifFile
+        from pyn.sf_files import mesh_vertex_count
         from pyn.sf_morph import MorphFile
         path = self.data_dir / 'Meshes' / nif
         if not path.exists():
             self.notes.append(f"{who}: {nif} isn't under Data\\Meshes yet (deploy it)")
             return
-        mesh = sf_racecheck.resolve_mesh([str(self.data_dir)], NifFile(str(path)).shapes[0].mesh_paths()[0])
+        mesh = self.data_dir / mesh_rel(NifFile(str(path)).shapes[0].mesh_paths()[0]).replace('\\', '/')
         if mesh and os.path.exists(mesh):
-            morph_verts, mesh_verts = MorphFile.from_file(str(dat)).num_vertices, sf_racecheck.mesh_vertex_count(mesh)
+            morph_verts, mesh_verts = MorphFile.from_file(str(dat)).num_vertices, mesh_vertex_count(str(mesh))
             if morph_verts != mesh_verts:
                 self.notes.append(f"{mrph.editor_id} ({folder}) has {morph_verts} vertices but {nif} has "
                                   f"{mesh_verts}; the game won't apply it")

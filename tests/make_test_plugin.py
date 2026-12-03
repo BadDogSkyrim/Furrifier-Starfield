@@ -22,7 +22,7 @@ from esplib.utils import FormID  # noqa: E402
 from fsftools.config import load_races  # noqa: E402
 from fsftools.furrify_npc import NpcChange, TintEntry  # noqa: E402
 from fsftools.formid_remap import Remapper  # noqa: E402
-from fsftools.plugin_loader import load_order_for_plugin, load_plugins  # noqa: E402
+from fsftools.load_order import load_plugins, order_for_plugin  # noqa: E402
 from fsftools.plugin_writer import _build_override, _output_form_id, _patch_sf_light_flag  # noqa: E402
 from fsftools.race_data import RaceAppearance, avm_index, group_entries, race_avm, tint_plugin_path  # noqa: E402
 
@@ -179,7 +179,7 @@ def main(argv=None):
     if OUT.exists() and not args.force:
         sys.exit(f"{OUT} exists; --force replaces it (and the CK bake must be redone)")
     data = game_data()
-    order = load_order_for_plugin(data, 'FSF.esm')
+    order = order_for_plugin(data, 'FSF.esm')
     plugins = load_plugins(data, order)
     base = avm_index(plugins, order)
     appearances = {}

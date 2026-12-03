@@ -309,17 +309,6 @@ def race_tint_plugins(race_config):
     return own, every
 
 
-def overlay_avm(avm, plugin):
-    """Lay a plugin's AVMD groups over an sf_racecheck avm_index(): its names win."""
-    import sf_racecheck as R
-    for rec in plugin.get_records_by_signature('AVMD'):
-        name, kind = R.text(rec, 'TNAM'), rec.get_subrecord('MNAM')
-        if name and kind is not None and kind.size == 4:
-            avm[(kind.get_uint32(), name)] = rec
-        if rec.editor_id:
-            avm.by_edid[rec.editor_id] = rec
-
-
 def read_options(r):
     """Read the race's skin tones and tint options from the load order.
 
@@ -345,7 +334,7 @@ def read_options(r):
             raise RecipeError(f"{r['race_config']}: tint plugin {own} not found; give its path if "
                               f"it isn't deployed")
         from esplib import Plugin
-        overlay_avm(avm, Plugin.load(path, only_signatures={'AVMD'}))
+        avm.lay_over(Plugin.load(path, only_signatures={'AVMD'}))
 
     def simple(name):
         g = avm.get((R.AVM_SIMPLE, name))
@@ -497,16 +486,7 @@ def find_heads(heads):
 # Body types, by file-name suffix. Vanilla ships every crowd head as <head>.nif (average),
 # <head>_thin.nif and <head>_overweight.nif. PyNifly writes one nif per '_' shape key -- the key
 # '_' writes the plain one -- and exports from before that said _average for it.
-BODY_SUFFIXES = {'_thin': '_thin', '_overweight': '_overweight', '_average': ''}
-BODY_NAMES = {'': 'average', '_thin': 'thin', '_overweight': 'overweight'}
-
-
-def split_body(stem):
-    """(head name, body suffix) from a nif's name: 'X_Thin' -> ('X', '_thin'), 'X' -> ('X', '')."""
-    for suffix, body in BODY_SUFFIXES.items():
-        if stem.lower().endswith(suffix):
-            return stem[:-len(suffix)], body
-    return stem, ''
+from fsftools.bodies import BODY_NAMES, split_body  # noqa: E402
 
 
 def group_heads(paths):
@@ -1275,7 +1255,8 @@ def bake(r, force=False, dry_run=False, log=print):
 
 def convert_dds(folders, log):
     import sf_texconv
-    texconv = sf_texconv.find_texconv(None)
+    from fsftools.texconv import find_texconv
+    texconv = find_texconv()
     if not texconv:
         raise RecipeError("texconv.exe not found -- set TEXCONV")
     for folder in sorted(folders):

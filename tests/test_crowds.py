@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from fsftools.config import BreedDef, RaceConfig, SchemeConfig  # noqa: E402
 from fsftools.crowd_builder import (NO_MODEL, CrowdError, check_beard_colors, check_beard_models,  # noqa: E402
                                     crowd_plan, set_sex_models, whole_shares, write_test_batch)
-from fsftools.plugin_loader import load_full_order, load_order_for_plugin, load_plugins  # noqa: E402
+from fsftools.load_order import active_order, load_plugins, order_for_plugin  # noqa: E402
 
 OUTFITS = 39
 PAIRINGS = 15
@@ -51,7 +51,7 @@ def run_no_test_npcs(tmp_path):
 @pytest.fixture(scope='module')
 def game():
     data = game_data()
-    return load_plugins(data, load_order_for_plugin(data, 'FSF.esm'))
+    return load_plugins(data, order_for_plugin(data, 'FSF.esm'))
 
 
 class Output:
@@ -467,7 +467,7 @@ def test_the_full_order_has_every_official_master():
     wrong plugin's records. A missing master's overrides also wouldn't be seen."""
     import sf_racecheck
     data = game_data()
-    order = load_full_order(data)
+    order = active_order(data)
     present = [m for m in sf_racecheck.OFFICIAL_MASTERS if (data / m).exists()]
     assert present == [m for m in order if m in present]
 

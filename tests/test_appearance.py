@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 from fsfdata import BUILTIN, RACES, SCHEME, game_data  # noqa: E402
 sys.path.insert(0, str(ROOT))
 from fsftools.config import load_races  # noqa: E402
-from fsftools.plugin_loader import load_order_for_plugin, load_plugins  # noqa: E402
+from fsftools.load_order import load_plugins, order_for_plugin  # noqa: E402
 
 NPCS = ['Companion_SarahMorgan', 'Companion_SamCoe', 'FC_Neon_GenericCustomerF0*',
         'FC_Neon_GenericCustomerM0*', 'CF06_LvlSyndicate_Unaggressive_F01']
@@ -48,7 +48,7 @@ def world():
         result = Plugin.load(str(out))
         records = list(result.get_records_by_signature('NPC_'))
         result_masters = list(result.header.masters)
-        order = load_order_for_plugin(data, 'FSFPlayer_FOX.esm')
+        order = order_for_plugin(data, 'FSFPlayer_FOX.esm')
         refs = load_plugins(data, order)
         yield dict(data=data, npcs=records, masters=result_masters, refs=refs, log=run.stdout)
 

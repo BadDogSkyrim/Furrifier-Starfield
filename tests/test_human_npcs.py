@@ -8,7 +8,8 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 from fsfdata import game_data  # noqa: E402
 sys.path.insert(0, str(ROOT))
-from fsftools.plugin_loader import enumerate_human_npcs, load_plugins  # noqa: E402
+from fsftools.load_order import load_plugins  # noqa: E402
+from fsftools.plugin_loader import enumerate_human_npcs  # noqa: E402
 
 PEOPLE = {'Companion_SarahMorgan', 'Companion_SamCoe', 'LvlMarine_SysDef_Sniper_BECrew_Security'}
 CREATURES = {'Biome_Predator', 'Biome_Prey_Swimmer_Herd', 'Biome_Critter_Corpse',

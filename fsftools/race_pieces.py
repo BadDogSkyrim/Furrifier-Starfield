@@ -24,7 +24,7 @@ from pathlib import Path
 
 from fsftools import records
 from fsftools.formid_remap import Remapper, remap_record
-from fsftools.plugin_loader import winning_records
+from fsftools.load_order import winning_records
 
 IS_SKIN = 0x80
 IS_SKIN_HANDS = 0x100

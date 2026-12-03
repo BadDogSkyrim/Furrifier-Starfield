@@ -37,9 +37,11 @@ import sys
 
 import fsftools  # noqa: F401,E402 -- puts PyNifly's pyn and esplib on the path
 
-import esplib.plugin
-from esplib import LoadOrder, Plugin, PluginSet
 from pyn import sf_matchain
+from fsftools import load_order as lo
+from fsftools.game_paths import mesh_rel
+from fsftools.race_data import AvmIndex, avm_index  # noqa: F401
+from fsftools.load_order import IMPLICIT_MASTERS, OFFICIAL_MASTERS, find_race, winning_records  # noqa: F401
 from pyn.sf_cdb import load_cdb
 from pyn.sf_morph import MorphFile
 from pyn.sf_materials import material_id
@@ -167,17 +169,6 @@ def list_dir(data, *parts):
         if os.path.isdir(folder):
             names += [n for n in os.listdir(folder) if n not in names]
     return names
-
-
-def mesh_rel(mesh_name):
-    """A NIF's meshName -> its Data-relative path. Names come with or without the geometries
-    prefix and with or without the .mesh extension."""
-    n = mesh_name.replace('/', '\\')
-    if not n.lower().startswith('geometries\\'):
-        n = 'geometries\\' + n
-    if not n.lower().endswith('.mesh'):
-        n += '.mesh'
-    return n
 
 
 def resolve_mesh(data, mesh_name):
@@ -1708,32 +1699,6 @@ CHARGEN_DERMAESTHETIC = 'Chargen_Dermaesthetic'
 DERMAESTHETIC = 'Dermaesthetic'
 
 
-class AvmIndex(dict):
-    """avm_index()'s result: groups by (kind, TNAM), plus `by_edid`, the same groups by editor
-    ID -- which is what a Complex entry's VNAM names."""
-
-    def __init__(self):
-        super().__init__()
-        self.by_edid = {}
-
-
-def avm_index(plugins):
-    """Every AVMD group in the load order, keyed by (kind, TNAM); a later plugin wins.
-
-    AVMD groups are found by name, never by formID, and a name is unique only within a kind --
-    ComplexionMask1 exists as both a Simple and a Modulation group -- so the kind is part of the
-    key. Masters are included because a race routinely points at vanilla groups."""
-    out = AvmIndex()
-    for plugin in plugins:
-        for rec in plugin.get_records_by_signature('AVMD'):
-            name, kind = text(rec, 'TNAM'), rec.get_subrecord('MNAM')
-            if name and kind is not None and kind.size == 4:
-                out[(kind.get_uint32(), name)] = rec
-            if rec.editor_id:
-                out.by_edid[rec.editor_id] = rec
-    return out
-
-
 def avm_entries(rec):
     """A group's entry names (LNAM), in order."""
     return [sr.get_string() for sr in rec.get_subrecords('LNAM')]
@@ -2326,97 +2291,12 @@ def check_spacesuit(rep, race, plugins, crowd):
 
 # --- plugin loading ------------------------------------------------------------------------
 
-# Top-level groups to parse. Skipping the rest turns reading Starfield.esm from a minute
-# into a second, and every record type we follow by formID is here: the vanilla body morphs
-# an armor addon points at, armor or head records a race reuses wholesale, and the form lists
-# a head part's Valid Races goes through.
-GROUPS = {'RACE', 'ARMO', 'ARMA', 'MRPH', 'HDPT', 'AVMD', 'NPC_', 'FLST', 'OTFT', 'LVLI', 'KYWD'}
-
-# What the game loads before anything in Plugins.txt, in this order, whether or not it is
-# listed there. Starfield.esm, then the official masters -- xEdit's wbOfficialDLC in
-# wbDefinitionsSF1.pas, which is the authority here; Bethesda documents no such list.
-IMPLICIT_MASTERS = ['Starfield.esm']
-OFFICIAL_MASTERS = ['ShatteredSpace.esm', 'Constellation.esm', 'OldMars.esm', 'SFBGS003.esm',
-                    'SFBGS004.esm', 'SFBGS006.esm', 'SFBGS007.esm', 'SFBGS008.esm',
-                    'SFBGS00D.esm', 'SFBGS047.esm', 'SFBGS050.esm',
-                    'BlueprintShips-Starfield.esm', 'BlueprintShips-SFBGS050.esm']
-
-
-def _no_string_tables():
-    # Starfield.esm is flagged localized, so esplib goes looking for its string tables and
-    # dies in the BA2 reader -- Starfield's archive header is not the Fallout 4 one esplib
-    # knows. No check here reads a localized string, so skip the step entirely rather than
-    # lose the master. Belongs in esplib as "failing to load strings is not fatal".
-    esplib.plugin.Plugin._load_string_tables = lambda self: None
-
-
-def plugin_masters(data, name):
-    """A plugin's own master list, from its header alone. [] if the file can't be found."""
-    path = name if os.path.isabs(name) else data_path(data, name)
-    if not os.path.exists(path):
-        return []
-    return list(Plugin.load(path, only_signatures=set()).header.masters)
-
-
 def load_order_names(data, plugin=None, plugins_txt=None, ccc_file=None):
-    """The plugins to load, in load order.
-
-    With `plugin`: that plugin and every master it needs, recursively, masters first -- a
-    patch whose only master is a mod still needs the mod's own masters, or nothing the mod
-    overrides resolves.
-
-    Without it: the game's active load order. The implicit and official masters first (only
-    those actually present), then the Creation Club list if the game has one, then the
-    entries Plugins.txt marks active ('*'), in its order. `plugins_txt` and `ccc_file`
-    default to the ones the installed game uses.
-    """
-    _no_string_tables()
+    """The plugins to load, in load order: with `plugin`, it and every master it needs, recursively;
+    without, the game's active load order (fsftools.load_order)."""
     if plugin:
-        order, seen = [], set()
-
-        def gather(name):
-            key = os.path.basename(name).lower()
-            if key in seen:
-                return
-            seen.add(key)
-            for m in plugin_masters(data, name):
-                gather(m)
-            order.append(os.path.basename(name))
-        gather(plugin)
-        return order
-
-    if plugins_txt is None:
-        from esplib.game_discovery import find_game
-        game = find_game('sf1')
-        plugins_txt = game.plugins_txt() if game else None
-        if ccc_file is None and game is not None:
-            ccc_file = game.ccc_file()
-    if plugins_txt is None or not os.path.exists(plugins_txt):
-        raise FileNotFoundError("Starfield's Plugins.txt was not found; name a plugin with "
-                                "--plugin instead")
-
-    order = list(IMPLICIT_MASTERS)
-    have = {n.lower() for n in order}
-
-    def add(name):
-        if name and name.lower() not in have:
-            order.append(name)
-            have.add(name.lower())
-
-    for name in OFFICIAL_MASTERS:
-        if os.path.exists(data_path(data, name)):
-            add(name)
-    if ccc_file and os.path.exists(ccc_file):
-        with open(ccc_file, encoding='utf-8', errors='replace') as f:
-            for line in f:
-                if os.path.exists(data_path(data, line.strip())):
-                    add(line.strip())
-    with open(plugins_txt, encoding='utf-8', errors='replace') as f:
-        for line in f:
-            line = line.strip()
-            if line.startswith('*'):
-                add(line[1:].strip())
-    return order
+        return lo.order_for_plugin(data, plugin)
+    return lo.active_order(data, plugins_txt, ccc_file)
 
 
 def official_plugins(order):
@@ -2433,43 +2313,14 @@ def plugin_name(rec):
 
 
 def load_plugins(rep, data, order, plugin_dir=None):
-    """Every plugin in `order`, as an esplib PluginSet.
-
-    The set is what makes a reference resolvable: esplib maps the file-index byte of a
-    formID through the plugin's own master list, and picks the winning override when more
-    than one file defines a record. Only the record types we follow are parsed, in every
-    plugin alike -- any of them may be the one that wins.
-    """
-    _no_string_tables()
-    data_dir = next((d for d in data if os.path.isdir(d)), None)
-    plugins = PluginSet(LoadOrder.from_list(order, data_dir=data_dir, game_id='sf1',
-                                            fallback_dir=plugin_dir))
-    for who in order:
-        if plugins.load_plugin(who, only_signatures=GROUPS) is None:
-            rep.warn('race', f"{who!r} could not be loaded",
-                     [f"looked in {', '.join(data)}",
-                      "Records it owns cannot be resolved, so every check that follows one "
-                      "into it is skipped."])
-    return plugins
-
-
-def winning_records(plugins, sig):
-    """The winning copy of every `sig` record in the load order, once each, in the order the
-    records first appear."""
-    out, seen = [], set()
-    for plugin in plugins:
-        for rec in plugin.get_records_by_signature(sig):
-            win = plugins.resolve_form_id(rec.form_id, plugin) or rec
-            if id(win) not in seen:
-                seen.add(id(win))
-                out.append(win)
-    return out
-
-
-def find_race(plugins, edid):
-    """The winning RACE whose EditorID is `edid`, or None."""
-    return next((r for r in reversed(winning_records(plugins, 'RACE'))
-                 if r.editor_id == edid), None)
+    """Every plugin in `order`, as an esplib PluginSet. One that can't be loaded is a warning:
+    records it owns can't be resolved."""
+    def missing(who):
+        rep.warn('race', f"{who!r} could not be loaded",
+                 [f"looked in {', '.join(map(str, data))}",
+                  "Records it owns cannot be resolved, so every check that follows one "
+                  "into it is skipped."])
+    return lo.load_plugins(data, order, fallback_dir=plugin_dir, missing=missing)
 
 
 def is_new_record(rec):

@@ -57,7 +57,8 @@ def hair_only(data: Path, out: Path, races: Path, *extra):
 
 def records(path: Path):
     from esplib import Plugin
-    Plugin._load_string_tables = lambda self: None
+    from fsftools.load_order import no_string_tables
+    no_string_tables()
     p = with_kinds(Plugin.load(str(path)))
     return p, {(r.signature, r.editor_id): r for r in p}
 
@@ -261,7 +262,8 @@ def test_children_get_a_facegen_face(faces):
     from fsftools import formids
     data, out, log = faces
     assert 'not baked' not in log, log
-    Plugin._load_string_tables = lambda self: None
+    from fsftools.load_order import no_string_tables
+    no_string_tables()
     vanilla = Plugin.load(str(data / 'Starfield.esm'), only_signatures={'NPC_'})
     for kid in KIDS:
         rec = vanilla.get_record_by_editor_id(kid)

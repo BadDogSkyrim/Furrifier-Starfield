@@ -201,7 +201,7 @@ def test_chance_is_honoured():
 
 def test_shipped_config_writes_only_race_keys(tmp_path):
     """The real TOML, through the real race."""
-    from fsftools.plugin_loader import load_order_for_plugin, load_plugins
+    from fsftools.load_order import load_plugins, order_for_plugin
     work = tmp_path / 'real'
     work.mkdir()
     out = work / 'morphtest.esm'
@@ -213,7 +213,7 @@ def test_shipped_config_writes_only_race_keys(tmp_path):
     run = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
     assert run.returncode == 0, run.stdout + run.stderr
     data = game_data()
-    race = load_plugins(data, load_order_for_plugin(data, 'FSF.esm')).get_record_by_edid('RACE', 'FSFFoxRace')
+    race = load_plugins(data, order_for_plugin(data, 'FSF.esm')).get_record_by_edid('RACE', 'FSFFoxRace')
     declared = {text(s) for s in race.get_subrecords('MPGM')}
     from esplib import Plugin
     seen = []

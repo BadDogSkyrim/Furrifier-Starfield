@@ -127,7 +127,8 @@ def part_names(plugin, npc, world):
     _, data, _, _ = world
     found = {}
     for path in (data / 'FSF.esm', data / 'Starfield.esm', Path(plugin.file_path).parent / 'FSFHair.esm'):
-        Plugin._load_string_tables = lambda self: None
+        from fsftools.load_order import no_string_tables
+        no_string_tables()
         p = with_kinds(Plugin.load(str(path), only_signatures={'HDPT'}))
         for r in p.get_records_by_signature('HDPT'):
             if formids.is_own(int(r.form_id.value), p):

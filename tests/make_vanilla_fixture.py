@@ -32,10 +32,10 @@ def bake_humans(assets: Path, out: Path):
     from fsfdata import game_data
     from fsftools import facegen
     from fsftools.config import load_races
-    from fsftools.plugin_loader import load_order_for_plugin, load_plugins
+    from fsftools.load_order import load_plugins, order_for_plugin
     from fsftools.race_data import RaceAppearance, avm_index
     data = game_data()
-    order = load_order_for_plugin(data, 'FSFTest.esm')
+    order = order_for_plugin(data, 'FSFTest.esm')
     plugins = load_plugins(data, order)
     base = avm_index(plugins, order)
     appearances = {e: RaceAppearance(c, plugins, base, assets) for e, c in load_races(RACES).items()}

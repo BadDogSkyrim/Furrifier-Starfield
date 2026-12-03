@@ -65,13 +65,13 @@ def test_without_assets_it_says_to_give_them(tmp_path):
 
 @pytest.fixture(scope='module')
 def fitted(tmp_path_factory):
-    from fsftools.plugin_loader import load_order_for_plugin, load_plugins
+    from fsftools.load_order import load_plugins, order_for_plugin
     if not Path(tt.SF_ASSETS).is_dir():
         pytest.fail(f'asset folder missing: {tt.SF_ASSETS}')
     work = tmp_path_factory.mktemp('crowd_hair')
     races = races_taking(work, ARMORS)
     out, log = furrify(work, races)
-    game = load_plugins(game_data(), load_order_for_plugin(game_data(), 'FSF.esm'))
+    game = load_plugins(game_data(), order_for_plugin(game_data(), 'FSF.esm'))
     return work, races, out, log, Output(out, game)
 
 
@@ -155,9 +155,9 @@ def test_the_cut_head_keeps_its_scalp():
     little, so the vertices it moves can't simply be dropped: that left a quarter of them missing.)"""
     from fsftools.crowd_hair import cut_head
     from fsftools.hair_stage import Assets, load_head, race_heads
-    from fsftools.plugin_loader import load_order_for_plugin, load_plugins
+    from fsftools.load_order import load_plugins, order_for_plugin
     data = game_data()
-    plugins = load_plugins(data, load_order_for_plugin(data, 'FSF.esm'))
+    plugins = load_plugins(data, order_for_plugin(data, 'FSF.esm'))
     files = Assets(data, Path(tt.SF_ASSETS))
     own = load_head(plugins, files, race_heads(plugins, plugins.get_record_by_edid('RACE', FOX))['FEMALE'],
                     lambda *a: None)

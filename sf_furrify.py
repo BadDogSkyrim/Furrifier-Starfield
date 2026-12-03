@@ -24,8 +24,8 @@ from fsftools.probability import RaceAssigner
 from fsftools.config import load_scheme, load_builtin, load_races
 from fsftools import report
 from fsftools.errors import FurrifyError
-from fsftools.plugin_loader import (discover_data_dir, load_order_for_plugin,
-                           load_full_order, load_plugins, npc_sex)
+from fsftools.load_order import active_order, load_plugins, npc_sex, order_for_plugin
+from fsftools.plugin_loader import discover_data_dir
 from fsftools.crowd_builder import (CrowdError, RETIRED_PLUGIN, add_crowd, check_beard_colors,
                                     check_beard_models, copy_skeleton, crowd_plan, crowd_skeleton_paths,
                                     write_test_batch)
@@ -201,16 +201,16 @@ def run(args):
     # Build load order
     t0 = time.time()
     if args.plugin:
-        order = load_order_for_plugin(data_dir, args.plugin)
+        order = order_for_plugin(data_dir, args.plugin)
     else:
-        order = load_full_order(data_dir)
+        order = active_order(data_dir)
     # Our own previous output must not count as an override: its NPCs are no longer human.
     order = [n for n in order if n.lower() != out_name.lower()]
     if crowds and crowds.races and RETIRED_PLUGIN.lower() in (n.lower() for n in order):
         print(f"  WARNING: {RETIRED_PLUGIN} is in the load order. This plugin replaces it: disable it.")
     # The player plugins are alternatives; whichever is active must not change the result.
     order = without_tint_plugins(order, [r.tint_plugin for r in races.values()])
-    plugins = load_plugins(data_dir, order, verbose=args.verbose)
+    plugins = load_plugins(data_dir, order, progress=True, missing=lambda n: print(f'  WARNING: {n} could not be loaded'))
     print(f"Loaded {len(order)} plugins in {time.time()-t0:.1f}s")
 
     # What each race offers; a config naming something its plugins lack stops here.
@@ -478,7 +478,7 @@ def run(args):
         # The game reads bat files from its own folder; a plugin written elsewhere is a test.
         folder = data_dir.parent if out_path.parent == data_dir else out_path.parent
         lines = write_test_batch(folder / 'fsfnpc_crowd.txt', out_path.name, test_npcs, data_dir,
-                                 load_full_order(data_dir))
+                                 active_order(data_dir))
         print(f"Test NPCs: bat fsfnpc_crowd ({folder / 'fsfnpc_crowd.txt'}): {lines[0]} ...")
 
     if args.facegen:

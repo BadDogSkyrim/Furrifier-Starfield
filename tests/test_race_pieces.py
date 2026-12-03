@@ -15,10 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 from fsfdata import game_data  # noqa: E402
 sys.path.insert(0, str(ROOT))
-from fsftools.plugin_loader import (
-    load_order_for_plugin,
-    load_plugins,
-)
+from fsftools.load_order import load_plugins, order_for_plugin
 from fsftools.race_pieces import (
     _order_copies,
     _rec_key,
@@ -58,13 +55,13 @@ def build(order_for):
 
 @pytest.fixture(scope='module')
 def fsf():
-    return build(lambda data: load_order_for_plugin(data, 'FSF.esm'))
+    return build(lambda data: order_for_plugin(data, 'FSF.esm'))
 
 
 @pytest.fixture(scope='module')
 def copies(fsf):
     _out, plugins, _masters, _result = fsf
-    return race_copies(plugins, load_order_for_plugin(game_data(), 'FSF.esm'), RACES)
+    return race_copies(plugins, order_for_plugin(game_data(), 'FSF.esm'), RACES)
 
 
 def ref(masters, rec):
@@ -202,7 +199,7 @@ def test_mod_changes_carried_forward():
     if not (game_data() / CM).exists():       # not a skipif: that would build the view at import
         pytest.skip(f'{CM} not installed')
     out, plugins, masters, (counts, _notes) = build(
-        lambda data: load_order_for_plugin(data, CM) + ['FSF.esm'])
+        lambda data: order_for_plugin(data, CM) + ['FSF.esm'])
     armo = next(r for r in out.get_records_by_signature('ARMO') if r.editor_id == TRUCKER)
     cm = plugins.get_plugin(CM).get_record_by_editor_id(TRUCKER)
     for sig in ('FULL', 'DESC', 'DATA'):

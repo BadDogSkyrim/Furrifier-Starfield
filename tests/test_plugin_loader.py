@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fsftools.plugin_loader import load_full_order
+from fsftools.load_order import active_order
 
 
 def test_disabled_plugins_are_not_in_the_load_order(tmp_path):
@@ -17,7 +17,7 @@ def test_disabled_plugins_are_not_in_the_load_order(tmp_path):
     plugins_txt = tmp_path / 'Plugins.txt'
     plugins_txt.write_bytes(b'# comment\r\n*Active.esm\r\nDisabled.esm\r\n')
 
-    order = load_full_order(data, plugins_txt)
+    order = active_order(data, plugins_txt)
 
     assert 'Active.esm' in order
     assert 'Disabled.esm' not in order
@@ -26,7 +26,7 @@ def test_disabled_plugins_are_not_in_the_load_order(tmp_path):
 def test_find_race_says_none_for_a_race_the_load_order_lacks():
     """Its fallback called get_record_by_edid with the EditorID alone (it takes the signature
     first), so a missing race was a TypeError, not None."""
-    from fsftools.plugin_loader import find_race
+    from fsftools.load_order import find_race
 
     class Plugins:
         load_order = []

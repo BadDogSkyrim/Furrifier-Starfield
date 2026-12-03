@@ -523,8 +523,8 @@ assert len(_R8_HEADER) == 128
 
 
 def _texconv():
-    import sf_texconv
-    found = sf_texconv.find_texconv(None)
+    from fsftools.texconv import find_texconv
+    found = find_texconv()
     if not found:
         raise FurrifyError('texconv.exe not found; set TEXCONV')
     return found
