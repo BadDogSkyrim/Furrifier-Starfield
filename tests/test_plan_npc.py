@@ -20,8 +20,8 @@ class Assigner:
     def assign(self, edid, cls):
         return self.result
 
-    def assign_skin_tone(self, edid, race, breed, sex):
-        return 3
+    def assign_skin_tone(self, edid, race, breed, sex, below=None):
+        return 3 if below is None else below - 1
 
     def assign_phenotype(self, edid, race, breed, sex):
         return f'{sex}_{breed}_rolled'
@@ -110,6 +110,17 @@ def test_a_designed_breed_rolls_its_own_phenotype(looks):
 def test_a_designed_phenotype_never_shapes_a_childs_face(looks):
     plan(('FoxRace', 'Red'), child=True, design=design(phenotype='mine'))
     assert looks[0]['phenotype'] is None
+
+
+def test_a_childs_tone_past_its_child_lists_end_is_rolled_within_it(looks):
+    """A child's tone indexes its child race's list (RaceAppearance.child_tones), not the adult's."""
+    short = {'FoxRace': SimpleNamespace(child_tones={'FEMALE': (2, 'Kids')})}
+    plan(('FoxRace', 'Red'), child=True, appearances=short)
+    assert looks[0]['tone'] == 1
+    roomy = {'FoxRace': SimpleNamespace(child_tones={'FEMALE': (8, 'Kids')})}
+    plan(('FoxRace', 'Red'), child=True, appearances=roomy)
+    plan(('FoxRace', 'Red'), appearances=short)
+    assert [c['tone'] for c in looks[1:]] == [3, 3], "within the list, and an adult's, are kept"
 
 
 def test_a_designed_breed_the_race_lacks_is_a_mistake(looks):

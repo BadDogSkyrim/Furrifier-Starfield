@@ -136,6 +136,7 @@ class RaceAppearance:
             raise ValueError(f"race {cfg.editorid} not found; is {cfg.plugin} in the load order?")
         self.base_parts = self._load_base_parts(plugins)
         self.child_parts = self._load_child_parts(plugins)
+        self.child_tones = self._load_child_tones(plugins, avm)
         self.facial_hair = self._load_facial_hair(plugins)
         self.beard_colors = self._load_part_colors(avm)
         self.phenotype_ids, self.regions = self._load_face_table()
@@ -188,6 +189,32 @@ class RaceAppearance:
                 else:
                     parts[sex].append(hdpt)
         return parts
+
+    def _load_child_tones(self, plugins, avm) -> Dict[str, Tuple[int, str]]:
+        """{sex: (how many tones, list EditorID)} of the child race's face list: its FSTT group's
+        male_default / female_default (a child has no phenotype). A child's face is built at runtime,
+        its head material's colour swapped for its STON entry of this list, so a child's tone
+        indexes it, not the adult's. Empty without a child race or its FSTT."""
+        from fsftools.avm import complex_entries, complex_target
+        edid = self.cfg.child_race_editorid
+        child = plugins.get_record_by_edid('RACE', edid) if edid else None
+        fstt = child.get_subrecord('FSTT') if child is not None else None
+        group = avm.get((KIND_COMPLEX, records.text(fstt))) if fstt is not None else None
+        if group is None:
+            return {}
+        entries = dict(complex_entries(group))
+        out = {}
+        for sex in ('MALE', 'FEMALE'):
+            key = sex.lower() + '_default'
+            target = complex_target(key, entries[key], avm) if key in entries else None
+            if target is not None:
+                out[sex] = n, name = len(target.get_subrecords('LNAM')), target.editor_id
+                tones = set(self.cfg.tones_for(sex)).union(*(self.cfg.tones_for(sex, b)
+                                                             for b in self.cfg.breeds if b.weight > 0))
+                if max(tones, default=-1) >= n:
+                    self.warnings.append(f"{edid}: {name} has {n} tones; a {sex.lower()} child rolled "
+                                         f"one past it is rolled again within it")
+        return out
 
     def _load_facial_hair(self, plugins):
         """Playable facial-hair parts per sex, from the race's plugin, that list this race (or its
@@ -283,14 +310,18 @@ class RaceAppearance:
             self.color_names[layer.slot] = [n for n in layer.colors if n in entries]
         return out
 
-    def tone_count(self, sex: str, phenotype: Optional[str]) -> Tuple[int, str]:
+    def tone_count(self, sex: str, phenotype: Optional[str], child: bool = False) -> Tuple[int, str]:
         """How many skin tones this sex and phenotype have, and the list that holds it to that. A
-        child's face (no phenotype) is the sex's default."""
+        child's face (no phenotype) is its child race's list (child_tones) where it has one, else
+        the adult's default."""
         face = phenotype or ('female' if sex == 'FEMALE' else 'male') + '_default'
         bounds = [b for b in [self._tone_limits(self.avm).get(sex)] if b]
-        n = self._face_tone_count(self.avm, face)
-        if n is not None:
-            bounds.append((n, face))
+        if child and sex in self.child_tones:
+            bounds.append(self.child_tones[sex])
+        else:
+            n = self._face_tone_count(self.avm, face)
+            if n is not None:
+                bounds.append((n, face))
         return min(bounds) if bounds else (0, 'the race')
 
     def _check_phenotypes(self):

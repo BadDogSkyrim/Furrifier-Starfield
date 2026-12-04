@@ -49,6 +49,16 @@ def test_the_assigner_stays_in_the_sex_s_tones():
     assert males == set(range(11))
 
 
+def test_the_assigner_rolls_within_a_shorter_list():
+    """A child's tones index its child race's list, which may be shorter than the adult's."""
+    r = race(breeds=[BreedDef('red', 100), BreedDef('fennec', 0, skin_tone_override=[11, 12])])
+    assigner = RaceAssigner(SchemeConfig(), {'R': r})
+    below = {assigner.assign_skin_tone(f'NPC{i}', 'R', 'red', 'MALE', below=4) for i in range(300)}
+    assert below == {0, 1, 2, 3}
+    none_fit = {assigner.assign_skin_tone(f'NPC{i}', 'R', 'fennec', 'MALE', below=3) for i in range(300)}
+    assert none_fit == {0, 1, 2}, "the breed's tones are all past the end: any the list has"
+
+
 def variant(name, tone):
     return {'name': name, 'tone': tone, 'nifs': {'average': 'a', 'thin': 't', 'overweight': 'o'}}
 

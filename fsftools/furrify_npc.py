@@ -94,6 +94,9 @@ def plan_npc(npc, edid: str, cls: str, child: bool, assigner, races, appearances
         breed = design.breed
     sex = npc_sex(npc)
     skin_tone = assigner.assign_skin_tone(edid, race_edid, breed, sex)
+    kids = (getattr(appearance, 'child_tones', None) or {}).get(sex) if child else None
+    if kids is not None and skin_tone >= kids[0]:          # a child's tone indexes the child list
+        skin_tone = assigner.assign_skin_tone(edid, race_edid, breed, sex, below=kids[0])
     phenotype = None if child else assigner.assign_phenotype(edid, race_edid, breed, sex)
     if design is not None:
         skin_tone = skin_tone if design.skin_tone is None else design.skin_tone
@@ -141,7 +144,7 @@ def plan_individual_furrification(npc_rec, appearance: RaceAppearance, breed_nam
                 problems.append(f"phenotype {design.phenotype} isn't one of the race's: {', '.join(choices)}")
                 phenotype = None
         if design.skin_tone is not None:
-            count, where = appearance.tone_count(sex, phenotype)
+            count, where = appearance.tone_count(sex, phenotype, child=bool(child_race))
             if design.skin_tone >= count:
                 problems.append(f"skin_tone {design.skin_tone}: {where} has 0-{count - 1}")
     _plan_head_parts(change, appearance, signature, 'none' if child_race else beard_rule, design, problems,

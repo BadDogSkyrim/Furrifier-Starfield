@@ -439,6 +439,33 @@ def test_racecheck_passes_a_child_head_whose_colour_is_its_tone_lists(tmp_path):
     assert _said(rep, rc.WARN, 'child tones') == []
 
 
+def test_a_race_knows_its_childrens_tone_lists(tmp_path):
+    """RaceAppearance.child_tones: (how many, list) per sex, from the child race's FSTT defaults --
+    what a child's STON indexes. The fox child has its own group, the hyena child the adult's."""
+    from fsfdata import CHILD_TONE_LIST, child_view
+    from fsftools.load_order import load_plugins, order_for_plugin
+    from fsftools.race_data import RaceAppearance, avm_index, race_avm, tint_plugin_path
+    view = child_view(tmp_path, own_head=True)
+    order = order_for_plugin(view, 'FSF.esm')
+    plugins = load_plugins(view, order)
+    base = avm_index(plugins, order)
+    cfgs = load_races(RACES)
+    apps = {}
+    for edid in ('FSFFoxRace', 'FSFHyenaRace'):
+        tint = Plugin.load(str(tint_plugin_path(cfgs[edid].tint_plugin, view)), only_signatures={'AVMD'})
+        apps[edid] = RaceAppearance(cfgs[edid], plugins, race_avm(base, tint), view)
+    fox = apps['FSFFoxRace']
+    assert fox.child_tones == {'MALE': (13, CHILD_TONE_LIST), 'FEMALE': (13, CHILD_TONE_LIST)}
+    assert not [w for w in fox.warnings if 'rolled again' in w], "the lists are as long as the adult's"
+    hyena = apps['FSFHyenaRace'].child_tones
+    assert {s: name for s, (_n, name) in hyena.items()} == {
+        'MALE': 'SimpleGroup_FSFHyenaFaceSkinTones_male_default',
+        'FEMALE': 'SimpleGroup_FSFHyenaFaceSkinTones_female_default'}
+    # A designed skin_tone for a child is held to the child list (and the body's).
+    body = fox._tone_limits(fox.avm).get('FEMALE')
+    assert fox.tone_count('FEMALE', None, child=True) == min([b for b in [body] if b] + [(13, CHILD_TONE_LIST)])
+
+
 def test_racecheck_warns_when_boys_and_girls_take_different_tone_lists(tmp_path):
     """The adult's group, as a child race built from it has: one head's colour can't be in both."""
     def edit(fsf):

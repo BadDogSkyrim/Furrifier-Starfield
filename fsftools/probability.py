@@ -114,10 +114,12 @@ class RaceAssigner:
         return _weighted_pick(editorid + ':breed', breed_weights)
 
     def assign_skin_tone(self, npc_editorid: str, race_edid: str,
-                         breed_name: Optional[str], sex: str) -> int:
+                         breed_name: Optional[str], sex: str, below: Optional[int] = None) -> int:
         """Pick a skin tone index for the custom race, from those the sex and breed allow.
 
-        Uses appearance signature (aliases share, families don't).
+        Uses appearance signature (aliases share, families don't). below: a list's length the tone
+        must index (a child's, shorter than the adult's): the allowed tones under it, or if none
+        is, any tone it has.
         """
         editorid = self.appearance_signature_for(npc_editorid)
         race_cfg = self.races.get(race_edid)
@@ -126,6 +128,8 @@ class RaceAssigner:
 
         breed = next((b for b in race_cfg.breeds if b.name == breed_name), None)
         allowed = race_cfg.tones_for(sex, breed)
+        if below is not None:
+            allowed = [t for t in allowed if t < below] or list(range(below))
         if not allowed:
             return 0
 
