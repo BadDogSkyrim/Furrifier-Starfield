@@ -40,6 +40,7 @@ import fsftools  # noqa: F401,E402 -- puts PyNifly's pyn and esplib on the path
 from pyn import sf_matchain
 from fsftools import load_order as lo
 from fsftools.game_paths import mesh_rel
+from fsftools.records import FLAG_EXTRA_PART, part_flags
 from fsftools.race_data import AvmIndex, avm_index  # noqa: F401
 from fsftools.avm import (AVM_COMPLEX, AVM_KIND_NAME, AVM_MODULATION, AVM_PREFIX,  # noqa: F401
                           AVM_SIMPLE, CHARGEN_DERMAESTHETIC, DERMAESTHETIC, avm_entries,
@@ -227,14 +228,19 @@ def check_part_morphs(rep, data, hdpt, plugins):
             rep.ok('morphs', f"{who}: {label} morph ({len(m.morph_names)} keys)")
 
 
-def check_morphs(rep, data, mrph, declared_names, head_verts, composed_names=None):
-    """The single most expensive class of bug: morphs the engine cannot use."""
+def check_morphs(rep, data, mrph, declared_names, head_verts, composed_names=None, child=False):
+    """The single most expensive class of bug: morphs the engine cannot use. child: a child
+    race's head, which has performance morphs only, as vanilla's do (a child has no chargen)."""
     if mrph is None:
         rep.fail('morphs', "Head part has no MRPH (Morphable Object) record")
         return
 
     for sig, label in (('TCMP', 'chargen'), ('TMPP', 'performance')):
         rel = text(mrph, sig)
+        if not rel and child and sig == 'TCMP':
+            rep.info('morphs', "MRPH has no TCMP (chargen morph path) -- normal for a child's head, "
+                               "vanilla's have none")
+            continue
         if not rel:
             rep.fail('morphs', f"MRPH has no {sig} ({label} morph path)")
             continue
@@ -498,6 +504,8 @@ def check_head_parts(rep, data, race, nif_reader, per_sex, plugins, official, se
     Whether an NPC lists the race's face part is not checked: an NPC with no face part of its
     own gets the race's."""
     parts = {sx: per_sex[sx]['parts'] for sx in per_sex}
+    valid = race_head_parts(race, plugins, official)
+    hairs = child_hair_parts(valid, plugins) if is_child_race(race, plugins) else set()
     own_face = {}
     seen = set()
     inspected = {}
@@ -515,21 +523,20 @@ def check_head_parts(rep, data, race, nif_reader, per_sex, plugins, official, se
                 own_face[sx] = hdpt
             seen.add(id(hdpt))
             inspected[id(hdpt)] = hdpt
-            check_head_nif(rep, data, hdpt, nif_reader)
+            check_head_nif(rep, data, hdpt, nif_reader, id(hdpt) in hairs)
             check_part_morphs(rep, data, hdpt, plugins)
             if avm is not None:
                 check_follicle_mask(rep, data, hdpt, avm, official)
 
     # The rest of the mod's parts for this race -- the ones the race doesn't default to.
-    extra = [h for h in race_head_parts(race, plugins, official)
-             if id(h) not in seen]
+    extra = [h for h in valid if id(h) not in seen]
     if extra:
         rep.ok('head parts', f"{len(extra)} more head part(s) valid for this race but not "
                              f"among its defaults",
                sorted(h.editor_id or '?' for h in extra)[:8])
         for hdpt in extra:
             inspected[id(hdpt)] = hdpt
-            check_head_nif(rep, data, hdpt, nif_reader)
+            check_head_nif(rep, data, hdpt, nif_reader, id(hdpt) in hairs)
             check_part_morphs(rep, data, hdpt, plugins)
             if avm is not None:
                 check_follicle_mask(rep, data, hdpt, avm, official)
@@ -594,8 +601,24 @@ def is_eye(hdpt, stem):
     return any(n.endswith(('righteye', 'lefteye')) for n in names)
 
 
-def check_head_nif(rep, data, hdpt, nif_reader):
-    """The NIF a head part names, its external .mesh, and the facebones pair."""
+def child_hair_parts(parts, plugins):
+    """ids of the parts that are a child's hair: hair parts and the extra parts they pull in
+    (beads, ties). Neither has a _facebones pair: none of vanilla's 9 child hair nifs do."""
+    out = set()
+    for hdpt in parts:
+        pnam = hdpt.get_subrecord('PNAM')
+        if pnam is not None and pnam.get_uint32() == HDPT_HAIR:
+            out.add(id(hdpt))
+            for sr in hdpt.get_subrecords('HNAM'):
+                extra = plugins.resolve_form_id(sr.get_form_id(), hdpt.plugin)
+                if extra is not None:
+                    out.add(id(extra))
+    return out
+
+
+def check_head_nif(rep, data, hdpt, nif_reader, child_hair=False):
+    """The NIF a head part names, its external .mesh, and the facebones pair. child_hair: the part
+    is a child's hair or its extra part (child_hair_parts), which has no facebones pair."""
     modl = text(hdpt, 'MODL')
     if not modl:
         # Odd, but done on purpose: a "no hair" part with no model blanks the hair.
@@ -616,6 +639,9 @@ def check_head_nif(rep, data, hdpt, nif_reader):
     if facebones is None and is_eye(hdpt, stem):
         rep.info('nif', f"{hdpt.editor_id}: no _facebones NIF -- normal for eyes, vanilla's "
                         f"have none")
+    elif facebones is None and child_hair:
+        rep.info('nif', f"{hdpt.editor_id}: no _facebones NIF -- normal for a child's hair, "
+                        f"vanilla's have none")
     elif facebones is None:
         rep.fail('nif', f"{hdpt.editor_id}: no _facebones NIF beside the head",
                  [f"expected {stem}_facebones{ext}",
@@ -2158,25 +2184,31 @@ def child_pair(rep, race, plugins):
     return race, child
 
 
-def facial_hair_lists(plugins):
-    """Form lists only facial-hair head parts use as their valid races: no child there."""
+def adult_hair_lists(plugins):
+    """Form lists only hair and facial-hair head parts use as their valid races, with their extra
+    parts (beads, ties): no child there. Children have no beards, and wear child hairs fitted to
+    their own heads, valid by lists of their own. A list only extra parts use (a tongue) isn't one:
+    a child wearing the adult's mouth needs it."""
     kinds = {}
     for hdpt in winning_records(plugins, 'HDPT'):
         lst = plugins.resolve_reference(hdpt, 'RNAM')
         if lst is not None:
             pnam = hdpt.get_subrecord('PNAM')
-            kinds.setdefault(id(lst), set()).add(pnam.get_uint32() if pnam is not None else None)
-    return {k for k, v in kinds.items() if v == {FACIAL_HAIR}}
+            kind = pnam.get_uint32() if pnam is not None else None
+            if kind not in (HDPT_HAIR, FACIAL_HAIR) and part_flags(hdpt) & FLAG_EXTRA_PART:
+                kind = 'extra'
+            kinds.setdefault(id(lst), set()).add(kind)
+    return {k for k, v in kinds.items() if v & {HDPT_HAIR, FACIAL_HAIR} and v <= {HDPT_HAIR, FACIAL_HAIR, 'extra'}}
 
 
 def check_child_races(rep, race, plugins, official, data=None):
     """Wherever a mod names an adult race, it names the adult's child race too: armor addons
-    and form lists. A list only facial-hair head parts use is left out. With `data`, the child
-    race's head too (check_child_heads)."""
+    and form lists. An adult hair or beard list is left out (adult_hair_lists). With `data`, the
+    child race's head too (check_child_heads)."""
     pair = child_pair(rep, race, plugins)
     if pair is None:
         return
-    beards = facial_hair_lists(plugins)
+    beards = adult_hair_lists(plugins)
     for adult, child in [pair]:
         missing = []
         for rec in winning_records(plugins, 'ARMA'):
@@ -2635,7 +2667,7 @@ def run(args, out):
         if verts:
             rep.info('morphs', f"{sx.lower()} head mesh has {verts} vertices")
         check_morphs(rep, args.data, mrph, per_sex[sx]['morphs'], verts,
-                     composed_names=composed.get(sx))
+                     composed_names=composed.get(sx), child=is_child_race(race, plugins))
 
     n_fail = rep.render(args.verbose, out)
     return (1 if n_fail else 0), rep.summary()

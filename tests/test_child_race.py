@@ -364,6 +364,116 @@ def test_racecheck_reports_a_record_naming_the_adult_but_not_the_child(built, tm
         ['ARMA FSF_AA_Clothes_Vladimir_Skin']
 
 
+def test_racecheck_leaves_an_adult_hair_list_without_the_child(built, tmp_path):
+    """FSFHair.esm's FSFCanine_HairRaces names the adults only: children wear their own fitted
+    child hairs, valid by lists of their own. A hair's extra parts (beads, ties) share its list. A
+    list only an extra part uses (a tongue) still needs the child: a child in the adult's mouth."""
+    fsf = Plugin.load(OUT / 'FSF.esm')
+    fox = _fid(_rec(fsf, 'FSFFoxRace'))
+    template = next(r for r in fsf if r.signature == 'HDPT' and r.get_subrecord('PNAM') is not None
+                    and r.get_subrecord('RNAM') is not None and r.get_subrecord('DATA') is not None)
+    next_id = fsf.header.next_object_id
+
+    def add(rec, edid):
+        nonlocal next_id
+        rec.form_id = FormID(fsf.encode_form_id(None, next_id))
+        next_id += 1
+        rec.get_subrecord('EDID').data = edid.encode() + b'\0'
+        fsf.add_record(rec)
+        return rec
+
+    def races_list(edid):
+        lst = add(_rec(fsf, 'HeadPartsFSFCanineRace').copy(), edid)
+        lst.subrecords[:] = [s for s in lst.subrecords if s.signature != 'LNAM'] + [SubRecord('LNAM', struct.pack('<I', fox))]
+        return lst
+
+    def part(edid, pnam, flags, lst):
+        h = add(template.copy(), edid)
+        h.get_subrecord('PNAM').data = struct.pack('<I', pnam)
+        h.get_subrecord('DATA').data = bytes([flags])
+        h.get_subrecord('RNAM').data = struct.pack('<I', _fid(lst))
+
+    hair = races_list('TestHairRaces')
+    part('TestHair', 3, 0x03, hair)
+    part('TestHair_Beads', 0, 0x0B, hair)
+    tongue = races_list('TestTongueRaces')
+    part('TestTongue', 0, 0x0B, tongue)
+    fsf.header.next_object_id = next_id
+    fsf.save(tmp_path / 'FSF.esm')
+    rc, rep, plugins, official, _ = _racecheck(tmp_path / 'FSF.esm', tmp_path)
+    rc.check_child_races(rep, rc.find_race(plugins, 'FSFFoxRace'), plugins, official)
+    fails = [f for f in rep.findings if f[0] == rc.FAIL and f[1] == 'child']
+    assert len(fails) == 1, fails
+    assert [d for d in fails[0][3] if d.startswith(('ARMA', 'FLST'))] == ['FLST TestTongueRaces']
+
+
+def test_racecheck_wants_no_facebones_beside_a_child_hair(tmp_path):
+    """Vanilla's 9 child hairs (meshes\\actors\\child\\mesh\\hairs) have no _facebones twin, and our
+    fitted child hairs needn't either. An adult hair, or a child's head, still does."""
+    import sf_racecheck as rc
+
+    class Part:
+        def __init__(self, edid, pnam):
+            self.editor_id, self.pnam = edid, pnam
+
+        def get_subrecord(self, sig):
+            if sig == 'MODL':
+                return SubRecord('MODL', f'Test\\{self.editor_id}.nif\0'.encode())
+            return SubRecord('PNAM', struct.pack('<I', self.pnam)) if sig == 'PNAM' else None
+    for name in ('Hair', 'Head'):
+        nif = tmp_path / 'meshes' / 'Test' / f'{name}.nif'
+        nif.parent.mkdir(parents=True, exist_ok=True)
+        nif.write_bytes(b'')
+    data = [str(tmp_path)]
+    for part, child_hair, level in ((Part('Hair', 3), True, rc.INFO), (Part('Hair', 3), False, rc.FAIL)):
+        rep = rc.Report()
+        rc.check_head_nif(rep, data, part, None, child_hair=child_hair)
+        got = [f[0] for f in rep.findings if 'facebones' in f[2].lower()]
+        assert got == [level], (part.editor_id, child_hair, rep.findings)
+
+
+def test_a_child_hair_is_a_hair_and_the_extra_parts_it_pulls_in():
+    """Ponytail_HairTie and Even_Buzz_Front are extra parts (types 0 and 11) of fitted child hairs;
+    vanilla's child ponytail_hairtie.nif has no _facebones either. A child's head and mouth aren't."""
+    import sf_racecheck as rc
+
+    class Part:
+        def __init__(self, edid, pnam, extras=()):
+            self.editor_id, self.pnam, self.extras = edid, pnam, extras
+
+        def get_subrecord(self, sig):
+            return SubRecord('PNAM', struct.pack('<I', self.pnam)) if sig == 'PNAM' else None
+
+        def get_subrecords(self, sig):
+            return [SubRecord('HNAM', struct.pack('<I', i)) for i in range(len(self.extras))] if sig == 'HNAM' else []
+    tie, buzz, tongue = Part('Tie', 0), Part('Buzz', 11), Part('Tongue', 0)
+    ponytail, buzzcut = Part('Ponytail', 3, [tie]), Part('Buzzcut', 3, [buzz])
+    teeth, head = Part('Teeth', 8, [tongue]), Part('Head', 1)
+
+    class Plugins:
+        def resolve_form_id(self, fid, plugin):
+            return plugin.extras[int(getattr(fid, 'value', fid))]
+    for p in (ponytail, buzzcut, teeth, head, tie, buzz, tongue):
+        p.plugin = p
+    got = rc.child_hair_parts([ponytail, buzzcut, teeth, head, tie, buzz, tongue], Plugins())
+    assert got == {id(ponytail), id(buzzcut), id(tie), id(buzz)}
+
+
+def test_racecheck_wants_no_chargen_morphs_on_a_child_head(tmp_path):
+    """Vanilla's child heads, teeth and eyebrows have performance morphs (TMPP) only: a child has
+    no chargen. An adult head without TCMP still fails."""
+    import sf_racecheck as rc
+
+    class Mrph:
+        def get_subrecord(self, sig):
+            return SubRecord('TMPP', b'meshes\\morphs\\Test\\Performance\0') if sig == 'TMPP' else None
+    for child, level in ((True, rc.INFO), (False, rc.FAIL)):
+        rep = rc.Report()
+        rc.check_morphs(rep, [str(tmp_path)], Mrph(), [], None, child=child)
+        got = [f[0] for f in rep.findings if 'TCMP' in f[2]]
+        assert got == [level], (child, rep.findings)
+
+
 def test_racecheck_takes_a_shared_skin_piece_for_another_child(built, tmp_path):
     rc, rep, plugins, _, data = _racecheck(OUT / 'FSF.esm', tmp_path)
     rc.check_body(rep, data, rc.find_race(plugins, 'FSFFoxChildRace'), plugins, None, None)
