@@ -573,6 +573,12 @@ def check_chargen_options(rep, parts, plugins, sexes=SEXES):
             continue
         offered = {id(plugins.resolve_form_id(e.get_form_id(), flst.plugin))
                    for e in flst.get_subrecords('LNAM')}
+        # Lists that add to it (FLST ANAM, "Add To List"), as the hair plugin's do.
+        for adds in winning_records(plugins, 'FLST'):
+            anam = adds.get_subrecord('ANAM')
+            if anam is not None and plugins.resolve_form_id(anam.get_form_id(), adds.plugin) is flst:
+                offered |= {id(plugins.resolve_form_id(e.get_form_id(), adds.plugin))
+                            for e in adds.get_subrecords('LNAM')}
         missing = []
         for h in parts:
             data, pnam = h.get_subrecord('DATA'), h.get_subrecord('PNAM')

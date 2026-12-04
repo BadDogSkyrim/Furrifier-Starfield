@@ -1300,9 +1300,14 @@ def TEST_SF_RACECHECK_CHARGEN_OPTIONS():
         part(p, 'RCRuffSolidTint', BEARD, PLAYABLE | MALE | SOLID_TINT)
         part(p, 'RCRuffNotPlayable', BEARD, MALE)
         part(p, 'RCFace', FACE, PLAYABLE | MALE)
+        added = part(p, 'RCHairAdded', HAIR, PLAYABLE | MALE)
         male = p.new_record('FLST', 'HeadPartsChargenOptionsMale')
         male.add_subrecord('LNAM', listed.form_id.value.to_bytes(4, 'little'))
         p.new_record('FLST', 'HeadPartsChargenOptionsFemale')
+        # A list of its own that adds to the male list (ANAM "Add To List"), as FSFHair's do.
+        adds = p.new_record('FLST', 'RCAddsToMale')
+        adds.add_subrecord('LNAM', added.form_id.value.to_bytes(4, 'little'))
+        adds.add_subrecord('ANAM', male.form_id.value.to_bytes(4, 'little'))
         p.save_as(os.path.join(d, 'RCOpts.esm'))
 
         rep = sf_racecheck.Report()
@@ -1317,7 +1322,7 @@ def TEST_SF_RACECHECK_CHARGEN_OPTIONS():
         assert 'RCRuffUnlisted' in text and 'HeadPartsChargenOptionsMale' in text, text
         assert 'RCRuffSolidTint' in text, "a solid-tint part is no extra part: " + text
         assert 'RCHairFemUnlisted' in text and 'HeadPartsChargenOptionsFemale' in text, text
-        for quiet in ('RCRuffListed', 'RCRuffXP', 'RCRuffNotPlayable', 'RCFace'):
+        for quiet in ('RCRuffListed', 'RCRuffXP', 'RCRuffNotPlayable', 'RCFace', 'RCHairAdded'):
             assert quiet not in text, f"{quiet} isn't expected on the list: {text}"
 
         r = sf_racecheck.Report()
