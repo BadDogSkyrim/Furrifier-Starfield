@@ -241,6 +241,36 @@ def test_a_rebuild_keeps_the_childs_own_head_parts(built, vanilla):
     assert _subs(fox, 'BNAM') == _subs(adult, 'BNAM') and not {s.signature for s in fox.subrecords} & CHARGEN
 
 
+def _fstt(rec) -> dict:
+    """Each sex's FSTT text, by the MNAM/FNAM section it sits in."""
+    out, sex = {}, None
+    for s in rec.subrecords:
+        if s.signature in ('MNAM', 'FNAM'):
+            sex = s.signature
+        elif s.signature == 'FSTT':
+            out[sex] = bytes(s.data)
+    return out
+
+
+def test_a_rebuild_keeps_the_childs_own_face_skin_tones(built, vanilla):
+    """A child's face tones come from its own FSTT group (male_default and female_default on one
+    list, so one head material matches both); it's set in the CK, and running again mustn't put
+    the adult's back."""
+    _, fsf, _ = built
+    again = Plugin.load(OUT / 'FSF.esm')
+    fox = _rec(again, 'FSFFoxChildRace')
+    assert len(fox.get_subrecords('FSTT')) == 1          # one per race, in the female section
+    own = b'FSFFoxChildFaceSkinTones\0'
+    fox.get_subrecord('FSTT').data = own
+    hyena = _fstt(_rec(again, 'FSFHyenaChildRace'))
+
+    report = add_child_races(again, vanilla, _specs())
+    assert _fstt(_rec(again, 'FSFFoxChildRace')) == {'FNAM': own}
+    assert _fstt(_rec(again, 'FSFHyenaChildRace')) == hyena == _fstt(_rec(again, 'FSFHyenaRace'))
+    assert 'FSFFoxChildRace: kept its own face skin tones (FSTT)' in report['notes']
+    assert not any('FSFHyenaChildRace' in n for n in report['notes'] if 'FSTT' in n)
+
+
 def test_head_runs_are_each_sexs_head_parts(built):
     from fsftools.child_race import _head_runs
     _, fsf, _ = built

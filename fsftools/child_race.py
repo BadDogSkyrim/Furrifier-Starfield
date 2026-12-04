@@ -23,7 +23,10 @@ their Armor Race, without being named.
 
 Run again, it updates the child races and skin in place, under the same FormIDs. A child race
 keeps the head parts it has (its HEAD entries, each sex's): a child's head is made in the CK and
-put on the child race there. A new child race starts with the adult's.
+put on the child race there. A new child race starts with the adult's. Likewise its face skin
+tones (FSTT): a child's group points male_default and female_default at one list, so the one
+child head's material colour is an entry for both sexes -- the game swaps that colour for the
+STON entry when it builds a child's face (children have no FaceGen).
 """
 import struct
 from dataclasses import dataclass
@@ -225,6 +228,24 @@ def _keep_heads(rec, heads: Dict[str, list]) -> bool:
     return changed
 
 
+def _own_fields(rec, sig) -> List[bytes]:
+    """A child race's own `sig` subrecords, in order."""
+    return [bytes(s.data) for s in rec.get_subrecords(sig)]
+
+
+def _keep_fields(rec, sig, own: List[bytes]) -> bool:
+    """Put a child race's own `sig` values back after it was recopied from its adult (set in the
+    CK). True if that changed anything."""
+    subs = rec.get_subrecords(sig)
+    if not own or [bytes(s.data) for s in subs] == own:
+        return False
+    if len(subs) != len(own):
+        raise ChildRaceError(f"{rec.editor_id} has {len(own)} {sig}, its adult race {len(subs)}")
+    for s, data in zip(subs, own):
+        s.data = data
+    return True
+
+
 def _make_child(rec, spec: ChildSpec, van: _Vanilla, skin_fid: int, notes):
     _set_string(rec.get_subrecord('EDID'), spec.child)
     _behaviour(rec, van.human, van.child, notes)
@@ -304,11 +325,15 @@ class _Builder:
         children = {}
         for s in specs:
             earlier = self.by_edid.get(s.child)
-            heads = _own_heads(earlier) if earlier is not None and earlier.signature == 'RACE' else {}
+            was_race = earlier is not None and earlier.signature == 'RACE'
+            heads = _own_heads(earlier) if was_race else {}
+            fstt = _own_fields(earlier, 'FSTT') if was_race else []
             rec = self.record_for(s.child, 'RACE', adults[s.adult])
             _make_child(rec, s, self.van, self.fid(skin_recs[s.skin]), self.notes)
             if _keep_heads(rec, heads):
                 self.notes.append(f"{s.child}: kept its own head parts")
+            if _keep_fields(rec, 'FSTT', fstt):
+                self.notes.append(f"{s.child}: kept its own face skin tones (FSTT)")
             children[s.adult] = rec
         added = self.add_to_lists(specs, adults, children, skins, skin_recs)
         self.main.header.next_object_id = self.next_id
