@@ -772,7 +772,7 @@ def TEST_SF_RACECHECK_AVM_GROUPS():
 
         mod = Plugin.new_plugin(os.path.join(d, 'RCMod.esm'), masters=['RCBase.esm'],
                                 game='fo4', is_esm=True)
-        group(mod, 'ComplexGroup_Stack', R.AVM_COMPLEX, 'Stack',     # replaces it by name
+        group(mod, 'ComplexGroup_Stack', R.AVM_COMPLEX, 'Stack',     # new, so it shadows (warned)
               [('Dermaesthetic', 'SimpleGroup_FoxDermaesthetic'),     # the mod's own break
                ('TattooTint', 'SimpleGroup_TattooTint'),
                ('Complexion1', None)])                                # no VNAM: by LNAM
@@ -802,6 +802,55 @@ def TEST_SF_RACECHECK_AVM_GROUPS():
                           "an entry vanilla's copy can't resolve either is not the mod's fault")
         assert TT.is_true('in_a_ba2' not in allfound, "a texture vanilla names is in a BA2")
         assert TT.is_true('Good' not in allfound, "a group whose entries all resolve is clean")
+
+
+def TEST_SF_RACECHECK_AVM_NEW_RECORD_SHADOWING_VANILLA():
+    """A mod's NEW AVMD record with a vanilla group's EDID, or its kind and name, doesn't replace
+    it: the game keeps using vanilla's. Found 12-04: FSFPlayer_FOX's Modulation_ComplexionMask1 and
+    Modulation_CHARGEN_ComplexionMask1 were new records, and chargen offered vanilla's human
+    colours; the hyena and wolf plugins override vanilla's records. An override is fine, and so
+    is a new group with a name of its own."""
+    import tempfile
+    import sf_racecheck as R
+    from esplib import Plugin
+
+    def group(p, edid, kind, name):
+        rec = p.new_record('AVMD', edid)
+        rec.add_subrecord('MNAM', kind.to_bytes(4, 'little'))
+        rec.add_subrecord('TNAM', name.encode() + b'\0')
+        rec.add_subrecord('LNAM', b'Black\0')
+        rec.add_subrecord('NNAM', b'\xfa\x05\x05\x05')
+        return rec
+
+    with tempfile.TemporaryDirectory() as d:
+        base = Plugin.new_plugin(os.path.join(d, 'RCBase.esm'), masters=[], game='fo4', is_esm=True)
+        mod1 = group(base, 'Modulation_ComplexionMask1', R.AVM_MODULATION, 'ComplexionMask1')
+        group(base, 'Modulation_Complexion1', R.AVM_MODULATION, 'Complexion1')
+        group(base, 'SimpleGroup_HairFollicleMask_AVMDEXT', R.AVM_SIMPLE, 'HairFollicleMask_AVMDEXT')
+        base.save_as(os.path.join(d, 'RCBase.esm'))
+        mod = Plugin.new_plugin(os.path.join(d, 'RCMod.esm'), masters=['RCBase.esm'], game='fo4', is_esm=True)
+        group(mod, 'Modulation_ComplexionMask1', R.AVM_MODULATION, 'ComplexionMask1')   # new: shadows
+        group(mod, 'Modulation_Odd', R.AVM_MODULATION, 'Complexion1')                   # new: same kind+name
+        group(mod, 'Modulation_FoxOwn', R.AVM_MODULATION, 'FoxOwn')                     # new, its own name
+        # An _AVMDEXT group extends the group it's named for; several plugins each add one (Shattered
+        # Space's HairFollicleMask_AVMDEXT, FSF.esm's), and it works in game.
+        group(mod, 'SimpleGroup_FSFHairFollicleMask_AVMDEXT', R.AVM_SIMPLE, 'HairFollicleMask_AVMDEXT')
+        over = mod1.copy()                                                              # an override
+        mod.add_record(over)
+        mod.save_as(os.path.join(d, 'RCMod.esm'))
+
+        rep = R.Report()
+        plugins = R.load_plugins(rep, [d], ['RCBase.esm', 'RCMod.esm'])
+        official = {'rcbase.esm'}
+        own = [r for r in R.winning_records(plugins, 'AVMD') if R.plugin_name(r) not in official]
+        r = R.Report()
+        R.check_avm_groups(r, [d], plugins, own, official)
+        warns = [m for lv, a, m, _d in r.findings if lv == R.WARN and a == 'tint groups']
+        assert TT.is_eq(sorted(warns), sorted([
+            "Modulation_ComplexionMask1 (rcmod.esm): a new record with vanilla's EditorID "
+            "Modulation_ComplexionMask1 -- the game keeps using vanilla's",
+            "Modulation_Odd (rcmod.esm): a new Modulation group named Complexion1, as vanilla's "
+            "Modulation_Complexion1 is -- the game keeps using vanilla's"]), str(r.findings))
 
 
 def TEST_SF_RACECHECK_AVM_VNAM_IS_EDID():

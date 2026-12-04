@@ -1750,6 +1750,7 @@ def check_avm_groups(rep, data, plugins, own_avmds, official):
                          if p.file_path is not None and p.file_path.name.lower() in official])
     vanilla_paths = {p.lower().replace('/', '\\')
                      for g in vanilla.values() for _, p in simple_entries(g) if p}
+    from fsftools import formids
     n = 0
     for rec in own_avmds:
         kind = rec.get_subrecord('MNAM')
@@ -1757,6 +1758,24 @@ def check_avm_groups(rep, data, plugins, own_avmds, official):
         name = text(rec, 'TNAM')
         who = f"{rec.editor_id or name} ({plugin_name(rec)})"
         theirs = vanilla.get((kind, name))
+        # A NEW record under a vanilla group's name doesn't replace it: the game keeps using
+        # vanilla's. Found 12-04: FSFPlayer_FOX's ComplexionMask1 modulations were new records, and
+        # chargen offered the human colours; the hyena and wolf plugins override vanilla's.
+        # An _AVMDEXT group extends the group it's named for, and several plugins each add their
+        # own (Shattered Space's HairFollicleMask_AVMDEXT, FSF.esm's): that's no shadow.
+        if formids.home(int(rec.form_id.value), rec.plugin).lower() == plugin_name(rec) \
+                and not (name or '').upper().endswith('_AVMDEXT'):
+            same = vanilla.by_edid.get(rec.editor_id) if rec.editor_id else None
+            fix = ("Override vanilla's record instead (xEdit: Copy as override), with your entries, "
+                   "and delete this one.")
+            if same is not None:
+                rep.warn(area, f"{who}: a new record with vanilla's EditorID {rec.editor_id} -- "
+                               f"the game keeps using vanilla's",
+                         [f"vanilla's: {plugin_name(same)} {int(same.form_id.value):08X}", fix])
+            elif theirs is not None:
+                rep.warn(area, f"{who}: a new {AVM_KIND_NAME.get(kind, kind)} group named {name}, as "
+                               f"vanilla's {theirs.editor_id} is -- the game keeps using vanilla's",
+                         [f"vanilla's: {plugin_name(theirs)} {int(theirs.form_id.value):08X}", fix])
         if kind == AVM_COMPLEX:
             before = dict(complex_entries(theirs)) if theirs is not None else {}
             for lnam, vnam in complex_entries(rec):
