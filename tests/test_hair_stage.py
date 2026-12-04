@@ -165,8 +165,14 @@ CHARGEN_LISTS = {'MALE': 0x3D9AF, 'FEMALE': 0x3D9B0}     # HeadPartsChargenOptio
 
 
 def chargen_list(recs, fid):
-    found = [r for (sig, _), r in recs.items() if sig == 'FLST' and int(r.form_id.value) == fid]
-    assert len(found) == 1, f'{fid:08X} overridden {len(found)} times'
+    """The entries the hair plugin adds to vanilla's chargen list `fid`: its own FLST that names
+    it by ANAM ("Add To List"). It never overrides the list itself: the player plugins do, and
+    whichever loaded last won, so the hairs left chargen when a player plugin loaded after it."""
+    assert not [r for (sig, _), r in recs.items() if sig == 'FLST' and int(r.form_id.value) == fid], \
+        f'{fid:08X} is overridden'
+    found = [r for (sig, _), r in recs.items() if sig == 'FLST' and r.get_subrecord('ANAM') is not None
+             and int.from_bytes(r.get_subrecord('ANAM').data, 'little') == fid]
+    assert len(found) == 1, f'{len(found)} lists add to {fid:08X}'
     return [int.from_bytes(s.data[:4], 'little') for s in found[0].get_subrecords('LNAM')]
 
 
@@ -177,27 +183,18 @@ def named(plugin, values):
 
 
 def test_fitted_hairs_are_chargen_options(fitted):
-    """The chargen lists offer what the player plugin's do, then each sex's fitted hairs. The test
-    player plugins make the same changes to vanilla's (FSF.esm's eyes and ruffs in, the human male
-    eyes out), so the hair plugin's list is either one's in its order. No player plugin is a master:
-    only one of them is active."""
-    from esplib import Plugin
+    """Each sex's fitted hairs are added to vanilla's chargen list by a list of the hair plugin's
+    own, FSFHair_ChargenOptions<Sex>, with ANAM naming vanilla's (Starfield.esm is master 0). Only
+    the hairs: their extra parts come with them. No player plugin is a master."""
     _, out, _ = fitted
     plugin, recs = records(out / 'FSFHair.esm')
+    assert plugin.header.masters[0] == 'Starfield.esm'
     assert not [m for m in plugin.header.masters if m.lower().startswith('fsfplayer')]
     for sex, fid in CHARGEN_LISTS.items():
-        lists = []
-        for name in ('Starfield.esm', 'FSFPlayer_FOX.esm', 'FSFPlayer_HYENA.esm'):
-            src = with_kinds(Plugin.load(str(game_data() / name), only_signatures=['FLST']))
-            rec = next(r for r in src if int(r.form_id.value) == fid)
-            lists.append(named(src, [int.from_bytes(s.data[:4], 'little') for s in rec.get_subrecords('LNAM')]))
-        vanilla, fox, hyena = lists
-        assert fox == hyena and set(fox) != set(vanilla)
         mine = [int(recs[('HDPT', f'FSFCanine_{sex.capitalize()}_Hair_{h}')].form_id.value)
                 for h in ('Cropped', 'Even_Buzz_Back', 'Flat_Top')]
-        got = named(plugin, chargen_list(recs, fid))
-        assert set(got) == set(fox) | set(named(plugin, mine)), 'extra parts come with their hair'
-        assert got[-3:] == named(plugin, mine)
+        assert sorted(chargen_list(recs, fid)) == sorted(mine)
+        assert ('FLST', f'FSFHair_ChargenOptions{sex.capitalize()}') in recs
 
 
 def test_extra_parts_are_fitted_with_their_hair(fitted):

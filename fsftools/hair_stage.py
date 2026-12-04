@@ -548,9 +548,8 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
                   chargen: Optional[Dict] = None):
     """Create or update the hair plugin. `groups`: [HairGroup].
     Its own hairs, morphs and race lists not in `groups` are removed, whichever race they were for:
-    the hair plugin is the hair stage's alone. `chargen`: sex -> (the plugin the
-    winning chargen list is in, [(FormID, the plugin it's in)]) (chargen_lists), which our override
-    lists before that sex's hairs. Returns the plugin's masters."""
+    the hair plugin is the hair stage's alone. `chargen`: sex -> vanilla's chargen list (the FLST
+    record, chargen_lists), which that sex's adult hairs are added to. Returns the plugin's masters."""
     from esplib import Record, SubRecord
     from esplib.utils import FormID
     from fsftools.formid_remap import Remapper
@@ -635,32 +634,27 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
                                                  for r in sorted(f.races, key=lambda r: r.editor_id)])
                 used.add(('FLST', name))
             write_hdpt(f, lists[name])
-    overrides = []                 # new chargen list overrides, added once the masters settle
-    for sex, (winner, entries) in sorted((chargen or {}).items()):
-        fid = CHARGEN_LISTS[sex]
-        rec = next((r for r in out if r.signature == 'FLST' and int(r.form_id.value) == fid), None)
+    # The adult hairs go into chargen by lists of our own that ADD to vanilla's (FLST ANAM, "Add To
+    # List"), never by overriding vanilla's: the player plugins override those (to take out the
+    # human male eyes), and whichever loaded last won -- the hairs left chargen when a player
+    # plugin loaded after us. An override from an earlier run is dropped.
+    for rec in [r for r in out if r.signature == 'FLST' and int(r.form_id.value) in CHARGEN_LISTS.values()]:
+        out.remove_record(rec)
+    for sex, target in sorted((chargen or {}).items()):
         hairs = [r for group in groups for f in group.fitted if f.sex == sex and not f.child
                  for r in [existing[('HDPT', f.edid)]]]
         if not hairs:
-            if rec is not None:
-                out.remove_record(rec)
-            continue
-        remapper.master(winner)                            # so our override loads after it
-        subs = [SubRecord('EDID', records.zstr(f'HeadPartsChargenOptions{sex.capitalize()}'))]
-        for raw, plugin in entries:
-            subs.append(SubRecord('LNAM', struct.pack('<I', remapper.remap(raw, plugin))))
+            continue                                       # unused: removed below
+        edid = f'FSFHair_ChargenOptions{sex.capitalize()}'
+        subs = []
         for h in hairs:
             sub = SubRecord('LNAM', b'\0' * 4)
             refs.append((sub, h))
             subs.append(sub)
-        if rec is None:
-            rec = Record('FLST', FormID(fid))
-            overrides.append(rec)
-        rec.subrecords[:] = subs
+        put('FLST', edid, subs + [SubRecord('ANAM', struct.pack('<I', out.ref_to(target)))])
+        used.add(('FLST', edid))
     # The remapper added masters for hairs from other plugins (OutputPlugin moved our records if
     # one was small); the new records are numbered by the masters as they now stand.
-    for rec in overrides:
-        out.add_record(rec)
     for rec in pending:
         rec.form_id = FormID(out.own(int(rec.form_id.value)))
         out.add_record(rec)
@@ -683,57 +677,15 @@ def _home(value: int, plugin) -> str:
 
 # ----- the stage ---------------------------------------------------------------------------------
 
-def _list_entries(rec) -> Dict:
-    """An FLST's entries, keyed (the file each belongs to, object ID), in order: (FormID, plugin)."""
+def chargen_lists(plugins) -> Dict:
+    """sex -> vanilla's chargen list (Starfield.esm's HeadPartsChargenOptionsMale/Female record),
+    which the hair plugin adds its adult hairs to."""
     out = {}
-    for sr in rec.get_subrecords('LNAM'):
-        raw = struct.unpack('<I', sr.data[:4])[0]
-        from fsftools import formids
-        out.setdefault(formids.key(raw, rec.plugin), (raw, rec.plugin))
-    return out
-
-
-def chargen_lists(plugins, plugin_name: str, player_plugins=()) -> Dict:
-    """sex -> (the plugin with the winning chargen list, [(FormID, its plugin)]): the winner's
-    entries, other than our own override's, changed as each player plugin's override changes them.
-    (They take out the human male eyes.) Entries a player plugin defines itself are left out, as the
-    hair plugin can't master it."""
-    out = {}
-    mine = plugin_name.lower()
     for sex, fid in CHARGEN_LISTS.items():
         chain = plugins.get_override_chain(fid)
         if chain is None:
             raise ValueError(f'HeadPartsChargenOptions{sex.capitalize()} ({fid:08X}) not in the load order')
-        names, recs = chain.plugin_names, chain.records
-        i = max(j for j, n in enumerate(names) if n.lower() != mine)
-        winner = _list_entries(recs[i])
-        entries = {k: v for k, v in winner.items() if k[0] != mine}
-        for pp in player_plugins:
-            rec = next((r for r in pp.get_records_by_signature('FLST') if int(r.form_id.value) == fid), None)
-            if rec is None:
-                continue
-            theirs = _list_entries(rec)
-            for k in [k for k in entries if k in winner and k not in theirs]:
-                del entries[k]
-            for k, v in theirs.items():
-                if k not in winner and k[0] not in (mine, Path(pp.file_path).name.lower()):
-                    entries.setdefault(k, v)
-        out[sex] = (names[i], list(entries.values()))
-    return out
-
-
-def player_plugins(races, data_dir: Path, plugins) -> List:
-    """Each race's player (tint) plugin, loaded for its FLSTs. It's read from its own mod folder,
-    where its masters aren't, so their kinds come from the load order (`plugins`)."""
-    from esplib import Plugin
-    from fsftools import formids
-    from fsftools.race_data import tint_plugin_path
-    out = []
-    for cfg in races:
-        if cfg.tint_plugin:
-            p = Plugin.load(str(tint_plugin_path(cfg.tint_plugin, data_dir)), only_signatures={'FLST'})
-            formids.settle(p, plugins)
-            out.append(p)
+        out[sex] = chain.records[0]
     return out
 
 
@@ -884,7 +836,7 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
     write_records(plugin_path, masters, [HairGroup(p, a, f) for d in (by_prefix, child_by_prefix)
                                          for p, (a, f) in sorted(d.items())],
                   plugins, strings_for, 'FSFTools hair fit',
-                  chargen=chargen_lists(plugins, plugin_name, player_plugins(races, data_dir, plugins)))
+                  chargen=chargen_lists(plugins))
     removed = cache.save()
     log(f'  Hair: {total} fitted hairs in {plugin_path} ({refit} refitted, {kept} up to date); '
         f'{len(set(skipped))} skipped' + (f'; {removed} files no fit uses any more deleted' if removed else ''))

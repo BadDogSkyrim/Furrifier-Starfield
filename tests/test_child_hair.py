@@ -230,7 +230,11 @@ def test_child_hairs_are_not_chargen_options(fitted):
     _, recs = records(out / 'FSFHair.esm')
     child_ids = {int(recs[('HDPT', e)].form_id.value) for e in FITTED}
     for rec in recs.values():
-        if rec.signature == 'FLST' and int(rec.form_id.value) in CHARGEN_LISTS.values():
+        if rec.signature != 'FLST':
+            continue
+        assert int(rec.form_id.value) not in CHARGEN_LISTS.values(), 'no override of a chargen list'
+        anam = rec.get_subrecord('ANAM')
+        if anam is not None and int.from_bytes(bytes(anam.data), 'little') in CHARGEN_LISTS.values():
             assert not {int.from_bytes(bytes(s.data), 'little') for s in rec.get_subrecords('LNAM')} & child_ids
 
 
