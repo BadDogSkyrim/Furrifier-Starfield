@@ -1279,7 +1279,8 @@ def TEST_SF_RACECHECK_CHARGEN_OPTIONS():
     from esplib import Plugin
 
     HAIR, BEARD, FACE = 3, 4, 1
-    PLAYABLE, MALE, FEMALE, EXTRA = 0x01, 0x02, 0x04, 0x10
+    # sf1.pas HDPT DATA: {3} Is Extra Part, {4} Use Solid Tint.
+    PLAYABLE, MALE, FEMALE, EXTRA, SOLID_TINT = 0x01, 0x02, 0x04, 0x08, 0x10
 
     def part(p, edid, pnam, flags):
         rec = p.new_record('HDPT', edid)
@@ -1296,6 +1297,7 @@ def TEST_SF_RACECHECK_CHARGEN_OPTIONS():
         part(p, 'RCRuffUnlisted', BEARD, PLAYABLE | MALE)
         part(p, 'RCHairFemUnlisted', HAIR, PLAYABLE | FEMALE)
         part(p, 'RCRuffXP', BEARD, PLAYABLE | MALE | EXTRA)
+        part(p, 'RCRuffSolidTint', BEARD, PLAYABLE | MALE | SOLID_TINT)
         part(p, 'RCRuffNotPlayable', BEARD, MALE)
         part(p, 'RCFace', FACE, PLAYABLE | MALE)
         male = p.new_record('FLST', 'HeadPartsChargenOptionsMale')
@@ -1313,6 +1315,7 @@ def TEST_SF_RACECHECK_CHARGEN_OPTIONS():
         assert TT.is_eq(len(w), 2, f"one warning per sex with something missing: {w}")
         text = str(w)
         assert 'RCRuffUnlisted' in text and 'HeadPartsChargenOptionsMale' in text, text
+        assert 'RCRuffSolidTint' in text, "a solid-tint part is no extra part: " + text
         assert 'RCHairFemUnlisted' in text and 'HeadPartsChargenOptionsFemale' in text, text
         for quiet in ('RCRuffListed', 'RCRuffXP', 'RCRuffNotPlayable', 'RCFace'):
             assert quiet not in text, f"{quiet} isn't expected on the list: {text}"

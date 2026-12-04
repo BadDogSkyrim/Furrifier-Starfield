@@ -556,7 +556,7 @@ def check_head_parts(rep, data, race, nif_reader, per_sex, plugins, official, se
 # eyelashes -- faces, teeth and the rest come from the race, not the menu.
 CHARGEN_OPTIONS = {'MALE': 'HeadPartsChargenOptionsMale', 'FEMALE': 'HeadPartsChargenOptionsFemale'}
 CHARGEN_OPTION_TYPES = {HDPT_RIGHT_EYE, HDPT_HAIR, HDPT_FACIAL_HAIR, 6, 7, HDPT_LEFT_EYE, 13}
-HDPT_PLAYABLE, HDPT_MALE, HDPT_FEMALE, HDPT_EXTRA_PART = 0x01, 0x02, 0x04, 0x10
+HDPT_PLAYABLE, HDPT_MALE, HDPT_FEMALE, HDPT_EXTRA_PART = 0x01, 0x02, 0x04, FLAG_EXTRA_PART   # 0x10 is Use Solid Tint
 HDPT_SEX_FLAG = {'MALE': HDPT_MALE, 'FEMALE': HDPT_FEMALE}
 
 
