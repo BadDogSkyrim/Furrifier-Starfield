@@ -164,6 +164,37 @@ def TEST_SF_RACECHECK_SKIN_VERTEX_ALPHA():
 
 
 @TT.requires_assets('SF')
+def TEST_SF_RACECHECK_MATERIAL_PATH_ABSOLUTE():
+    """A material named by an absolute path -- a shape's, or the .mat's own Filename -- isn't
+    found in game, though it's on the modder's disk, so nothing else here noticed. Bad Dog's child
+    hands, 12-04: exported naming C:\\Modding\\...\\Mods\\FSF\\Materials\\...\\canine_child_default.mat,
+    and in game they took no skin tone. A leading backslash isn't absolute (vanilla's nifs have
+    '\\materials\\...')."""
+    import json
+    import tempfile
+    import sf_racecheck
+
+    rel = r'Materials\FSFTest\Hands\child_hands.mat'
+
+    def fails(data_dir, mat, filename):
+        path = os.path.join(data_dir, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'Version': 1, 'Filename': filename, 'Objects': [{'Components': []}]}, f)
+        rep = sf_racecheck.Report()
+        sf_racecheck.check_material(rep, [data_dir], mat, None, set())
+        return [m for lv, _a, m, _d in rep.findings if lv == sf_racecheck.FAIL]
+
+    with tempfile.TemporaryDirectory() as d:
+        absolute = os.path.join(d, rel)
+        got = fails(d, absolute, absolute)
+        assert TT.is_eq(len(got), 2, f"the shape's path and the .mat's Filename: {got}")
+        assert TT.is_true(all('absolute' in m for m in got), str(got))
+        assert TT.is_eq(fails(d, rel, rel), [], "relative is right")
+        assert TT.is_eq(fails(d, '\\' + rel, rel), [], "a leading backslash isn't absolute")
+        assert TT.is_eq(len(fails(d, rel, absolute)), 1, "the .mat's Filename alone")
+
+
 def TEST_SF_RACECHECK_MATERIAL_EXISTS():
     """sf_racecheck fails a body part whose material exists nowhere.
 

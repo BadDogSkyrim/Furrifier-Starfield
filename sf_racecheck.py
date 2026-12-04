@@ -32,6 +32,7 @@ import argparse
 import collections
 import json
 import os
+import re
 import struct
 import sys
 
@@ -856,6 +857,19 @@ class _UsedBy:
         self.add(INFO, area, msg, detail)
 
 
+def is_absolute_path(path) -> bool:
+    """A drive letter or a \\\\server path. A leading backslash alone isn't: vanilla's nifs name
+    materials '\\materials\\...' and the game finds them."""
+    return bool(re.match(r'^([A-Za-z]:|\\\\|//)', path or ''))
+
+
+def relative_hint(path) -> str:
+    """The path from its Materials folder on, as it should be named."""
+    parts = re.split(r'[\\/]', path)
+    low = [p.lower() for p in parts]
+    return '\\'.join(parts[low.index('materials'):]) if 'materials' in low else path
+
+
 def check_material(rep, data, mat_rel, own_root, seen, user=None, nif=None):
     """A shape's `.mat`: does it exist, is it game-valid, do its textures exist?
 
@@ -882,6 +896,12 @@ def check_material(rep, data, mat_rel, own_root, seen, user=None, nif=None):
         seen.add(mat_rel)
     rep = _UsedBy(rep, details, user)
 
+    if is_absolute_path(mat_rel):
+        rep.fail('materials', f"{mat_rel}: an absolute path -- the game looks materials up from Data",
+                 [f"Name it from Materials\\: {relative_hint(mat_rel)}",
+                  "It's on your disk, so the CK may show it, but in game the shape doesn't get this "
+                  "material (12-04: child hands exported so took no skin tone). In Blender, set the "
+                  "material's path relative to Data and re-export: the MaterialID follows it."])
     path = data_path(data, mat_rel)
     if not os.path.exists(path):
         # Vanilla materials are compiled into materialsbeta.cdb, not shipped loose, so a
@@ -912,6 +932,12 @@ def check_material(rep, data, mat_rel, own_root, seen, user=None, nif=None):
     except Exception as e:
         rep.fail('materials', f"{mat_rel}: could not be parsed: {e}")
         return
+
+    own_name = doc.get('Filename') or ''
+    if is_absolute_path(own_name):
+        rep.fail('materials', f"{mat_rel}: its Filename is an absolute path, {own_name}",
+                 [f"It should be {relative_hint(own_name)}. Re-export from Blender with the material's "
+                  "path relative to Data."])
 
     objects = doc.get('Objects', [])
     no_parent = [o for o in objects if not o.get('Parent')]
