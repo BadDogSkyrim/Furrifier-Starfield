@@ -71,6 +71,8 @@ your usual flags (`--keep-hair`) to see what your run makes. It takes more than 
 - **A race in both places is an error.** Pin the race in `[npc_assignments]` or in the design, not
   both. `--show` comments out the race line for an NPC that's already pinned.
 - **Children** take race, breed, skin tone, hair, hair colour, eye colour and tints. A child race
-  has no phenotype, morphs or facial hair, so setting those on a child is an error.
+  has no phenotype, morphs or facial hair, so setting those on a child is an error. A child's
+  `skin_tone` counts in its child race's tone list (see `child_race_editorid` in Race_TOML.md).
 - **The log lists designed NPCs** under "Designed NPCs", with the keys each one set.
-- **`--facegen`** bakes whatever the design gives, hair colour included.
+- **`--facegen`** bakes whatever the design gives, hair colour included. It leaves children out:
+  the game builds a child's face at runtime and never reads its FaceGen.
