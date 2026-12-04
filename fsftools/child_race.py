@@ -13,8 +13,9 @@ A child race here is a copy of its adult race with:
     are ChildRace's.
   - no chargen block, like ChildRace: a child's face is its head part, unmorphed.
   - Armor Race ChildRace, so vanilla child clothes fit.
-  - a child skin, shared by the races that name it: the vanilla child skin's body (the jumpsuit),
-    and every other piece of the adult skins (hands, tails).
+  - a child skin, shared by the races that name it: the vanilla child skin's pieces (the jumpsuit
+    body and the child hands: adult hands don't fit a child), and the adult skins' pieces in the
+    slots those leave empty (tails).
 
 The child race is added wherever FSF.esm names its adult race: armor addons and form lists. A list
 only facial-hair head parts use is left alone (children have no beards). A piece of the child skin
@@ -342,7 +343,9 @@ class _Builder:
                 'made': self.made, 'added': added, 'notes': self.notes}
 
     def child_skin(self, name, adults) -> object:
-        """The shared child skin: vanilla's body piece, the adult skins' other pieces."""
+        """The shared child skin: vanilla's child pieces (the jumpsuit body, the child hands --
+        adult hands don't fit a child), and the adult skins' pieces in the slots vanilla's
+        leaves empty (tails)."""
         adult_skins = []
         for a in adults:
             skin = self.by_fid.get(records.unpack_u32(bytes(a.get_subrecord('WNAM').data)))
@@ -350,15 +353,15 @@ class _Builder:
                 raise ChildRaceError(f"{a.editor_id}'s skin (WNAM) isn't an armor in {formids.file_name(self.main)}")
             adult_skins.append(skin)
         rec = self.record_for(name, 'ARMO', adult_skins[0])
-        body = _slots(self.van.skin)
+        vanilla = 0
         pieces = []
         for indx, modl in _addons(self.van.skin):
-            if _slots(self.van.record(records.unpack_u32(modl))) & body:
-                pieces.append((indx, struct.pack('<I', self.van.ref(records.unpack_u32(modl)))))
+            vanilla |= _slots(self.van.record(records.unpack_u32(modl)))
+            pieces.append((indx, struct.pack('<I', self.van.ref(records.unpack_u32(modl)))))
         for skin in adult_skins:
             for indx, modl in _addons(skin):
                 arma = self.by_fid.get(records.unpack_u32(modl))
-                if arma is not None and not _slots(arma) & body and modl not in [m for _, m in pieces]:
+                if arma is not None and not _slots(arma) & vanilla and modl not in [m for _, m in pieces]:
                     pieces.append((indx, modl))
         subs = rec.subrecords
         first = next(i for i, s in enumerate(subs) if s.signature in ('INDX', 'MODL'))

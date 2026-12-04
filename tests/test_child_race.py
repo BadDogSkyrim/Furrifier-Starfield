@@ -132,13 +132,16 @@ def test_armor_race_is_childrace(built, vanilla):
         assert _names(fsf, vanilla, [_u32(_rec(fsf, child).get_subrecord('RNAM'))]) == {'ChildRace'}
 
 
-def test_the_child_skin_is_the_jumpsuit_and_the_adults_other_pieces(built, vanilla):
+def test_the_child_skin_is_vanillas_and_the_adults_tails(built, vanilla):
+    """Vanilla's child pieces (the jumpsuit body and the child hands: adult hands don't fit a
+    child, Bad Dog 12-04), and the adult skins' pieces in the slots vanilla's child skin leaves
+    empty (the tails)."""
     _, fsf, _ = built
     skin = _rec(fsf, SKIN)
     pieces = [_u32(s) for s in skin.get_subrecords('MODL')]
     assert _names(fsf, vanilla, pieces) == {
-        'AA_Clothes_Akila_Child_Jumpsuit_01_NOTPLAYABLE',
-        'FSFCanine_AA_Naked_Hands', 'FSFCanine_AA_Naked_Tail', 'FSFHyena_AA_Naked_Tail'}
+        'AA_Clothes_Akila_Child_Jumpsuit_01_NOTPLAYABLE', 'AA_Child_Hands_NOTPLAYABLE',
+        'FSFCanine_AA_Naked_Tail', 'FSFHyena_AA_Naked_Tail'}
     assert len(pieces) == 4
     assert _names(fsf, vanilla, [_u32(skin.get_subrecord('RNAM'))]) == {'ChildRace'}
     for child in ADULTS.values():
@@ -151,7 +154,6 @@ def test_a_skin_piece_fits_the_children_whose_adult_skin_holds_it(built, vanilla
     def races(edid):
         a = _rec(fsf, edid)
         return _names(fsf, vanilla, [_u32(s) for s in a.subrecords if s.signature in ('RNAM', 'MODL')])
-    assert {'FSFFoxChildRace', 'FSFHyenaChildRace'} <= races('FSFCanine_AA_Naked_Hands')
     assert 'FSFFoxChildRace' in races('FSFCanine_AA_Naked_Tail')
     assert 'FSFHyenaChildRace' not in races('FSFCanine_AA_Naked_Tail')
     assert 'FSFHyenaChildRace' in races('FSFHyena_AA_Naked_Tail')
