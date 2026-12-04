@@ -423,3 +423,41 @@ def test_racecheck_reports_a_child_head_whose_race_list_leaves_the_child_out(tmp
     fails = _said(rep, rc.FAIL, 'child')
     assert fails == ["FSFFoxChildRace male/female head FSFFoxChild_Head: its race list "
                      "(FSFFoxChildHeadRaces) doesn't name FSFFoxChildRace"], fails
+
+
+# A child's face is built at runtime (vanilla ships no child FaceGen): the game swaps the head
+# material's colour for the STON entry of the list the race's FSTT gives the NPC's sex -- only if
+# that colour is an entry. Found in game 12-03: children showed the bare albedo until the fox
+# child head had a material of its own whose colour was entry 0.
+
+def test_racecheck_passes_a_child_head_whose_colour_is_its_tone_lists(tmp_path):
+    from fsfdata import CHILD_TONE_LIST
+    rc, rep = _own_head_check(tmp_path)
+    ok = _said(rep, rc.OK, 'child tones')
+    assert ok == [f"FSFFoxChildRace male/female head FSFFoxChild_Head: its material's colour is an "
+                  f"entry of {CHILD_TONE_LIST}"], ok
+    assert _said(rep, rc.WARN, 'child tones') == []
+
+
+def test_racecheck_warns_when_boys_and_girls_take_different_tone_lists(tmp_path):
+    """The adult's group, as a child race built from it has: one head's colour can't be in both."""
+    def edit(fsf):
+        _rec(fsf, 'FSFFoxChildRace').get_subrecord('FSTT').data = b'FSFFoxFaceSkinTones\0'
+    rc, rep = _own_head_check(tmp_path, edit)
+    warns = _said(rep, rc.WARN, 'child tones')
+    assert warns == ["FSFFoxChildRace: its FSTT (FSFFoxFaceSkinTones) gives boys and girls different "
+                     "tone lists, so one child head's colour can't be an entry of both"], warns
+
+
+def test_racecheck_warns_when_a_child_heads_colour_isnt_in_its_tone_list(tmp_path):
+    from fsfdata import CHILD_TONES_GROUP
+    other = b'SimpleGroup_FSFFoxFaceSkinTones_female_default\0'
+
+    def edit(fsf):
+        for s in _rec(fsf, CHILD_TONES_GROUP).get_subrecords('VNAM'):
+            s.data = other
+    rc, rep = _own_head_check(tmp_path, edit)
+    warns = _said(rep, rc.WARN, 'child tones')
+    assert warns == ["FSFFoxChildRace male/female head FSFFoxChild_Head: its material's colour isn't an "
+                     "entry of SimpleGroup_FSFFoxFaceSkinTones_female_default -- children show the bare "
+                     "albedo, no skin tones"], warns

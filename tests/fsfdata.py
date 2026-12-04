@@ -61,6 +61,11 @@ def with_kinds(plugin):
 CHILD_HEAD = 'FSFFoxChild_Head'          # child_view(own_head=True): the fox child's own head
 CHILD_HEAD_NIF = 'Actors\\fsfcanine\\CharacterAssets\\Child\\FoxChildHead.nif'
 CHILD_HEAD_MORPHS = 'meshes\\morphs\\FSFFoxChild\\Performance\\FoxChildHead'
+CHILD_HEAD_MAT = 'Materials\\Actors\\Human\\Naked_Body\\Female\\male_child_01_head.mat'   # the stand-in's
+CHILD_TONES = 'FSFFoxChildFaceSkinTones'                 # its FSTT: both sexes -> CHILD_TONE_LIST
+CHILD_TONES_GROUP = 'ComplexGroup_' + CHILD_TONES
+CHILD_TONE_LIST = 'SimpleGroup_FSFFoxFaceSkinTones_male_default'
+CHILD_HEAD_COLOR = 'Textures\\Actors\\FSFFox\\faces\\chargen\\male_fox_sk1_color.dds'   # its entry 0
 
 
 def child_view(tmp, own_head: bool = False) -> Path:
@@ -70,6 +75,7 @@ def child_view(tmp, own_head: bool = False) -> Path:
     own_head: FSFFoxChildRace wears a head of its own, as Bad Dog makes them in the CK: CHILD_HEAD,
     one part for boys and girls, performance morphs only, its race list naming the fox child. Its
     files are the boy's HideEar stand-in (FIT_HEADS). FSFHyenaChildRace keeps the adult head."""
+    import json
     import shutil
     import struct
 
@@ -112,6 +118,21 @@ def child_view(tmp, own_head: bool = False) -> Path:
         head.get_subrecord('DATA').data = bytes([bytes(head.get_subrecord('DATA').data)[0] & ~(FLAG_MALE | FLAG_FEMALE)])
         head.get_subrecord('RNAM').data = u32(races)
         head.get_subrecord('MNAM').data = u32(mrph)
+        # Its face tones, as the game needs them for a child (it builds the face at runtime and swaps
+        # the head material's colour for the STON entry): the race's own FSTT group sends boys and
+        # girls to one list, and the head's material colour is that list's entry 0.
+        tones = new('ComplexGroup_FSFFoxFaceSkinTones', CHILD_TONES_GROUP)
+        for sig in ('TNAM', 'YNAM'):
+            tones.get_subrecord(sig).data = CHILD_TONES.encode() + b'\0'
+        first = next(i for i, s in enumerate(tones.subrecords) if s.signature == 'LNAM')
+        last = max(i for i, s in enumerate(tones.subrecords) if s.signature in ('LNAM', 'VNAM', 'NNAM'))
+        entries = []
+        for key in ('male_default', 'female_default'):
+            entries += [SubRecord('LNAM', key.encode() + b'\0'), SubRecord('VNAM', CHILD_TONE_LIST.encode() + b'\0'),
+                        SubRecord('NNAM', struct.pack('<I', 0))]
+        tones.subrecords[first:last + 1] = entries
+        tones.get_subrecord('ITMC').data = struct.pack('<I', 2)
+        child.get_subrecord('FSTT').data = CHILD_TONES.encode() + b'\0'
         fsf.header.next_object_id = next_id
         faces = {int(by[e].form_id.value) for e in ('FSFCanine_Male_Head', 'FSFCanine_Female_Head')}
         for a, b in _head_runs(child).values():
@@ -125,5 +146,14 @@ def child_view(tmp, own_head: bool = False) -> Path:
         dat = over / CHILD_HEAD_MORPHS.replace('\\', '/') / 'morph.dat'
         dat.parent.mkdir(parents=True)
         shutil.copy(FIT_HEADS / 'morphs' / 'head_boy' / 'performance' / 'morph.dat', dat)
+        # The stand-in names vanilla's child head material (in the .cdb); a loose one over it, with
+        # the colour the child tone list starts with. Only what the tone check reads.
+        mat = over / CHILD_HEAD_MAT.replace('\\', '/')
+        mat.parent.mkdir(parents=True)
+        with open(mat, 'w', encoding='utf-8', newline='\n') as f:
+            json.dump({'Version': 1, 'Objects': [{'Components': [
+                {'Type': 'BSComponentDB::CTName', 'Index': 0, 'Data': {'Name': 'Head_Layer1_TextureSet'}},
+                {'Type': 'BSMaterial::MRTextureFile', 'Index': 0,
+                 'Data': {'FileName': 'Data\\' + CHILD_HEAD_COLOR}}]}]}, f, indent=2)
     fsf.save(over / 'FSF.esm')
     return merged_view(game_data(), over, replaces=[], hide=[], where=Path(tmp) / 'view')

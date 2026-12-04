@@ -2221,6 +2221,7 @@ def check_child_heads(rep, data, adult, child, plugins):
     performance morphs are there, with HideEar (the hair fit folds the ears with it) and, where
     vanilla's child head is loose to compare, vanilla's key names (the game plays them by name)."""
     adult_faces, faces = section_faces(adult, plugins), section_faces(child, plugins)
+    tones = []                                      # [the tone list], looked up for an own head only
     flagged = []
     adults = {p.editor_id for p in (plugins.resolve_form_id(sr.get_form_id(), adult.plugin)
                                     for sr in adult.get_subrecords('HEAD')) if p is not None}
@@ -2271,6 +2272,9 @@ def check_child_heads(rep, data, adult, child, plugins):
             rep.warn('child', f"{who}: no HideEar performance morph",
                      "The hair fit folds the ears with it: without it, hair over the ears is fitted "
                      "with the ears out.")
+        if not tones:
+            tones.append(child_tone_list(rep, child, avm_index(plugins)))
+        check_child_tones(rep, data, child, head, who, tones[0])
         vanilla = vanilla_child_keys(data, plugins)
         if vanilla is None:
             rep.ok('child', f"{who}: its own head, {len(names)} performance keys")
@@ -2279,6 +2283,82 @@ def check_child_heads(rep, data, adult, child, plugins):
                      sorted(vanilla - names))
         else:
             rep.ok('child', f"{who}: its own head, with every vanilla child performance key")
+
+
+# A child's face is built at runtime: vanilla ships no FaceGen for any ChildRace NPC, and ours is
+# never read. Its colour is the head material's colour texture, which the game swaps for the STON
+# entry of the list the race's FSTT gives the NPC's sex -- only if that texture is an entry. Found
+# in game 2026-12-03: every child showed the bare albedo until the head had a material of its own
+# whose colour was the list's entry 0. Vanilla's FaceSkinTones_Child sends male_default and
+# female_default to the same three textures, so its one child head serves both.
+CHILD_TONE_KEYS = ('male_default', 'female_default')
+
+
+def child_tone_list(rep, child, avm):
+    """The one tone list a child race's FSTT gives boys and girls, or None (and a warning)."""
+    fstt = text(child, 'FSTT')
+    group = avm.get((AVM_COMPLEX, fstt)) if fstt else None
+    if group is None:
+        rep.warn('child tones', f"{child.editor_id}: no FSTT group" + (f" ({fstt} matches none)" if fstt else ''),
+                 "Without one, children show the head material's colour, no skin tones.")
+        return None
+    entries = dict(complex_entries(group))
+    lists = {k: complex_target(k, entries[k], avm) if k in entries else None for k in CHILD_TONE_KEYS}
+    missing = [k for k, g in lists.items() if g is None]
+    if missing:
+        rep.warn('child tones', f"{child.editor_id}: its FSTT ({fstt}) has no {' or '.join(missing)} list",
+                 "A child has no phenotype: the game takes the sex's default.")
+        return None
+    if lists['male_default'] is not lists['female_default']:
+        rep.warn('child tones', f"{child.editor_id}: its FSTT ({fstt}) gives boys and girls different tone "
+                                f"lists, so one child head's colour can't be an entry of both",
+                 [f"{k} -> {g.editor_id}" for k, g in lists.items()] +
+                 ["Give the child race an FSTT group of its own whose male_default and female_default "
+                  "name one list, as vanilla's FaceSkinTones_Child does."])
+        return None
+    return lists['male_default']
+
+
+def _texture_key(rel):
+    rel = rel.replace('/', '\\').lower()
+    return rel[5:] if rel.startswith('data\\') else rel
+
+
+def check_child_tones(rep, data, child, head, who, tones):
+    """The child head's material colour is an entry of the child race's tone list."""
+    if tones is None:
+        return                                  # child_tone_list said why
+    entries = [v for _k, v in simple_entries(tones) if v]
+    want = {_texture_key(v) for v in entries}
+    modl = text(head, 'MODL')
+    mats = []
+    try:
+        from pyn.pynifly import NifFile
+        mats = [s.shader.name for s in NifFile(data_path(data, 'meshes', modl)).shapes
+                if s.shader and s.shader.name]
+    except Exception as e:
+        rep.warn('child tones', f"{who}: its nif could not be read for its material: {e}", modl)
+        return
+    for mat in dict.fromkeys(mats):
+        path = data_path(data, mat)
+        if not os.path.exists(path):
+            rep.info('child tones', f"{who}: its material {mat} isn't loose; can't check its colour "
+                                    f"is an entry of {tones.editor_id}")
+            continue
+        try:
+            with open(path, encoding='utf-8') as f:
+                textures = {_texture_key(rel) for _name, rel in material_textures(json.load(f))}
+        except Exception as e:
+            rep.warn('child tones', f"{who}: its material {mat} could not be read: {e}")
+            continue
+        if textures & want:
+            rep.ok('child tones', f"{who}: its material's colour is an entry of {tones.editor_id}")
+        else:
+            rep.warn('child tones', f"{who}: its material's colour isn't an entry of {tones.editor_id} -- "
+                                    f"children show the bare albedo, no skin tones",
+                     [mat, f"Make its colour texture the list's entry 0: {entries[0] if entries else '?'}",
+                      "The game builds a child's face at runtime and swaps that colour for the "
+                      "NPC's skin tone (STON) entry, only if the colour is an entry."])
 
 
 def vanilla_child_keys(data, plugins):
