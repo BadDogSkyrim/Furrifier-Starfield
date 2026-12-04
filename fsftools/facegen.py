@@ -823,18 +823,27 @@ def bake_textures(plan: FacePlan, baked_parts: List, ctx: FaceGenContext):
     ctx.flush_normals(at_least=40)
 
 
+def split_children(changes, appearances) -> Tuple[list, list]:
+    """(adults, children) of the changes. The game never reads a child's FaceGen -- vanilla ships
+    none for its ChildRace NPCs -- and builds the face at runtime from the head part, its material
+    colour swapped for the STON entry of the child race's FSTT list. So children aren't baked."""
+    kids = {a.cfg.child_race_editorid for a in appearances.values() if a.cfg.child_race_editorid}
+    return ([c for c in changes if c.new_race_edid not in kids],
+            [c for c in changes if c.new_race_edid in kids])
+
+
 def bake_all(changes, appearances, plugins, data_dir, out_dir, log=print,
              assets: Optional[Path] = None) -> Tuple[int, List[str]]:
-    """Bake every planned NPC under out_dir. Returns (baked, problems)."""
+    """Bake every planned adult NPC under out_dir; children are left out (split_children).
+    Returns (baked, problems)."""
     from fsftools.progress import Progress
-    # A child race wears its adult race's face: same FSTT, FCTP and face regions.
-    by_child = {a.cfg.child_race_editorid: a for a in appearances.values() if a.cfg.child_race_editorid}
+    changes, _children = split_children(changes, appearances)
     baked = 0
     with tempfile.TemporaryDirectory() as td, Progress('FaceGen', len(changes)) as bar:
         ctx = FaceGenContext(Path(data_dir), Path(out_dir), plugins, Path(td), assets)
         for change in changes:
             bar.update(1, change.npc_editorid)
-            appearance = appearances.get(change.new_race_edid) or by_child[change.new_race_edid]
+            appearance = appearances[change.new_race_edid]
             plan = plan_npc_face(change, appearance, ctx)
             if plan is None:
                 continue

@@ -497,8 +497,10 @@ def bake(r: Run):
     """FaceGen for the NPCs written (--facegen)."""
     if not r.args.facegen:
         return
-    from fsftools.facegen import bake_all
-    bakeable = [c for c in r.changes if c.written]
+    from fsftools.facegen import bake_all, split_children
+    bakeable, children = split_children([c for c in r.changes if c.written], r.appearances)
+    if children:
+        print(f"\nFaceGen: {len(children)} children not baked: the game builds a child's face at runtime")
     t2 = time.time()
     try:
         baked, problems = bake_all(bakeable, r.appearances, r.plugins, r.data_dir, r.out_dir,

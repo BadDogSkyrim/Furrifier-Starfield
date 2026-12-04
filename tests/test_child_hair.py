@@ -359,21 +359,10 @@ def faces(fitted, tmp_path_factory):
     return data, out, proc.stdout
 
 
-def test_children_get_a_facegen_face(faces):
-    """A child has no phenotype; it bakes from its race's <sex>_default face, not skipped."""
-    from esplib import Plugin
-
-    from fsftools import formids
-    data, out, log = faces
-    assert 'not baked' not in log, log
-    from fsftools.load_order import no_string_tables
-    no_string_tables()
-    vanilla = Plugin.load(str(data / 'Starfield.esm'), only_signatures={'NPC_'})
-    for kid in KIDS:
-        rec = vanilla.get_record_by_editor_id(kid)
-        ident = f'{formids.object_id(int(rec.form_id.value), vanilla):08X}'
-        nif = out / 'Meshes' / 'Actors' / 'Character' / 'FaceGenData' / 'FaceGeom' / 'Starfield.esm' / f'{ident}.NIF'
-        tex = out / 'Textures' / 'Actors' / 'Character' / 'FaceCustomization' / 'Starfield.esm'
-        assert nif.exists(), (kid, nif)
-        for suffix in ('Color', 'Normal', 'ao', 'rough'):
-            assert (tex / f'{ident}_{suffix}.dds').exists(), (kid, suffix)
+def test_children_get_no_facegen(faces):
+    """The game never reads a child's FaceGen (vanilla ships none; a red test face never showed,
+    12-03): it builds the face at runtime. --facegen leaves children out and says so."""
+    _data, out, log = faces
+    assert f'FaceGen: {len(KIDS)} children not baked' in log, log
+    assert not list(out.glob('Meshes/Actors/Character/FaceGenData/**/*.NIF'))
+    assert not list(out.glob('Textures/Actors/Character/FaceCustomization/**/*.dds'))

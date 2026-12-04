@@ -50,6 +50,19 @@ def color_error(world, name, base, layers):
     return np.abs(got / 255.0 - read_color(CK / f'{name}_Color.dds'))
 
 
+def test_children_get_no_facegen():
+    """Vanilla ships no FaceGen for any of its 51 ChildRace NPCs and the game never reads ours (a
+    red test face never showed, 12-03): it builds a child's face at runtime. Baking them is waste."""
+    from types import SimpleNamespace
+    adult = SimpleNamespace(new_race_edid='FoxRace', npc_editorid='Mama')
+    kid = SimpleNamespace(new_race_edid='FoxChildRace', npc_editorid='Bobby')
+    appearances = {'FoxRace': SimpleNamespace(cfg=SimpleNamespace(child_race_editorid='FoxChildRace'))}
+    assert facegen.split_children([adult, kid], appearances) == ([adult], [kid])
+    with tempfile.TemporaryDirectory() as td:
+        assert facegen.bake_all([kid], appearances, None, td, td, log=lambda *a: None) == (0, [])
+        assert not list(Path(td).iterdir())
+
+
 def test_colour_layers_match_the_ck(world):
     e = color_error(world, '00005999', SK3, [(DERM05, NO_COLOR, 64), (COMPLEX04, NO_COLOR, 64)])
     assert e.max() < 0.01, e.max()
