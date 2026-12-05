@@ -65,8 +65,8 @@ def races_with(tmp: Path, include, exclude=()):
     return folder
 
 
-def hair_only(out: Path, races: Path):
-    cmd = [sys.executable, str(ROOT / 'sf_furrify.py'), '--data', str(game_data()), '--plugin', 'FSF.esm',
+def hair_only(out: Path, races: Path, data: Path = None):
+    cmd = [sys.executable, str(ROOT / 'sf_furrify.py'), '--data', str(data or game_data()), '--plugin', 'FSF.esm',
            '--out', str(out), '--scheme', str(SCHEME), '--builtin', str(BUILTIN), '--races', str(races),
            '--assets', tt.SF_ASSETS, '--only', 'NoSuchNPC', '--hair-only']
     proc = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
@@ -318,3 +318,61 @@ def test_a_plugin_numbered_past_the_light_range_is_repaired(fitted):
     hair = recs[('HDPT', 'FSFCanine_Female_Hair_Cropped')]
     assert int.from_bytes(hair.get_subrecord('MNAM').data, 'little') == \
         int(recs[('MRPH', 'MORPH_FSFCanine_Female_Hair_Cropped')].form_id.value)
+
+
+def hand_made_view(tmp: Path, edid: str, model: str):
+    """game_data() with an FSF.esm that defines a female hair of its own, `edid`, its model `model`,
+    for the canine races: a fitted hair Bad Dog edited by hand and took into FSF.esm. Returns the
+    view and the record as (home file, object ID)."""
+    from esplib import Plugin, SubRecord
+    from esplib.utils import FormID
+    from fsftools import formids
+    from fsftools.overlay import merged_view
+    from fsftools.records import FLAG_FEMALE, FLAG_PLAYABLE, PART_HAIR, u32, zstr
+    over = tmp / 'over'
+    over.mkdir()
+    fsf = Plugin.load(game_data() / 'FSF.esm')
+    by = {r.editor_id: r for r in fsf}
+    rec = by['FSFCanine_Female_Head'].copy()
+    rec.form_id = FormID(fsf.encode_form_id(None, fsf.header.next_object_id))
+    fsf.header.next_object_id += 1
+    rec.subrecords[:] = [SubRecord('EDID', zstr(edid)), SubRecord('MODL', zstr(model)),
+                         SubRecord('DATA', bytes([FLAG_PLAYABLE | FLAG_FEMALE])), SubRecord('PNAM', u32(PART_HAIR)),
+                         SubRecord('RNAM', u32(int(by['HeadPartsFSFCanineRace'].form_id.value)))]
+    fsf.add_record(rec)
+    fsf.save(over / 'FSF.esm')
+    view = merged_view(game_data(), over, replaces=[], hide=[], where=tmp / 'view')
+    return view, ('fsf.esm', formids.object_id(int(rec.form_id.value), fsf))
+
+
+def test_a_hand_made_hair_is_left_alone(tmp_path):
+    """A plugin other than the hair plugin (FSF.esm) defines a hair under the EditorID its fit would
+    get: Bad Dog's, edited by hand. The stage doesn't fit it and writes no records for it; it never
+    deletes or rewrites the files, even at the fitted paths; chargen offers his record. When his
+    record goes, the hair is fitted again."""
+    out = tmp_path / 'mod'
+    races = races_with(tmp_path, ['Human_*_Hair_Cropped'])
+    hair_only(out, races)
+    _, recs = records(out / 'FSFHair.esm')
+    edid = 'FSFCanine_Female_Hair_Cropped'
+    nif, meshes = model_files(out, recs, edid)
+    model = recs[('HDPT', edid)].get_subrecord('MODL').data.rstrip(b'\0').decode()
+    morphs = list((out / 'meshes' / 'morphs').rglob('morph.dat'))
+    nif.write_bytes(b'edited by hand')             # in place, at the fitted path
+
+    data, his = hand_made_view(tmp_path, edid, model)
+    log = hair_only(out, races, data)
+    assert f'{edid}: hand-made (FSF.esm), not fitted' in log, log
+    assert nif.read_bytes() == b'edited by hand'
+    assert all(m.is_file() for m in meshes + morphs), 'his files stay'
+    plugin, recs = records(out / 'FSFHair.esm')
+    assert ('HDPT', edid) not in recs and ('MRPH', f'MORPH_{edid}') not in recs
+    assert ('HDPT', 'FSFCanine_Male_Hair_Cropped') in recs
+    assert named(plugin, chargen_list(recs, CHARGEN_LISTS['FEMALE'])) == [his]
+    assert references_resolve(plugin) == []
+
+    log = hair_only(out, races)                    # his record gone: fitted again
+    assert '1 refitted' in log, log
+    assert nif.read_bytes() != b'edited by hand'
+    _, recs = records(out / 'FSFHair.esm')
+    assert ('HDPT', edid) in recs

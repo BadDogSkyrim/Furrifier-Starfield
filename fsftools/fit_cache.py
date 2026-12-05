@@ -82,6 +82,12 @@ class FitCache:
         if key in self.old:
             self.fresh[key] = self.old[key]
 
+    def hold(self, key: str):
+        """Keep `key`'s files but not its fit: someone else owns them now (a hand-made hair edited
+        in place), so they're never deleted, and if `key` is fitted again it's refitted."""
+        if key in self.old:
+            self.fresh[key] = {'digest': None, 'files': self.old[key]['files']}
+
     def _siblings(self) -> set:
         """Files the other manifests beside this one name. Meshes are named for their content
         (hair_fit.mesh_name), so two stages could write the same one."""

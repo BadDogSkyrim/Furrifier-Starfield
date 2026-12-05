@@ -41,6 +41,21 @@ The hair fitted to this race's head (`--hair`), as EditorID globs, matched in an
 | `exclude` | hairs left out even when `include` matches |
 | `crowd_include`, `crowd_exclude` | the same, for crowd hair and hat armors |
 
+### Hand-edited hair
+
+To keep a fitted hair you've edited by hand, give it a record of your own, in the race's plugin
+(`FSF.esm`), under the EditorID the fit gives it (`FSFCanine_Male_Hair_Back_Buzz`). The hair stage
+then leaves it alone. It doesn't fit it, writes no record for it in `FSFHair.esm`, and never deletes
+or rewrites its files, even at the fitted paths. It still adds your record to the character creator's
+hair list. The log says `<EditorID>: hand-made (FSF.esm), not fitted`.
+
+Your record needs its own race list in `FSF.esm`. It can't use `FSFHair.esm`'s: `FSFHair.esm` loads
+after `FSF.esm`, with `FSF.esm` as a master. Files at a path of your own (`Hair\Male\Edited\`) are
+safest. At the fitted path they survive, but if you drop your record the next run fits the hair
+again over them.
+
+An extra part (a hair tie) goes with its hair: a hand-made hair names its own.
+
 ## `[[tint_layers]]`
 
 One table per tint slot the race paints.

@@ -15,6 +15,11 @@ changed; the rest keep their files. A hair's cloth moves with it (hair_fit.fit_c
 extra parts (a hair tie, beads) are fitted with it, as one, and its fitted copy names their fitted
 copies.
 
+A hair is hand-made when another plugin (the race's, FSF.esm) defines a head part under the EditorID
+its fit would get (hand_made_hairs): edited by hand and taken in there. The stage doesn't fit it or
+write its records, and keeps the files the last fit wrote (FitCache.hold), in case they were edited
+in place; an adult one is still added to chargen. Drop that record and it's fitted again.
+
 Child races (a race TOML's child_race_editorid, made by sf_races build) get ChildRace's hairs the
 same way, from the vanilla child heads (the boy's for male, the girl's for female) to the child
 race's own head, by its male and female head sections (one head may serve boys and girls; a child
@@ -545,11 +550,13 @@ OWN_REFS = ('RNAM', 'MNAM', 'LNAM', 'HNAM')
 
 
 def write_records(path: Path, masters: List[str], groups, plugins, strings_for, author: str,
-                  chargen: Optional[Dict] = None):
+                  chargen: Optional[Dict] = None, hand_made: Optional[Dict] = None):
     """Create or update the hair plugin. `groups`: [HairGroup].
     Its own hairs, morphs and race lists not in `groups` are removed, whichever race they were for:
     the hair plugin is the hair stage's alone. `chargen`: sex -> vanilla's chargen list (the FLST
-    record, chargen_lists), which that sex's adult hairs are added to. Returns the plugin's masters."""
+    record, chargen_lists), which that sex's adult hairs are added to. `hand_made`: sex -> adult
+    hand-made hairs (HDPT records in other plugins, hand_made_hairs), added to chargen with them.
+    Returns the plugin's masters."""
     from esplib import Record, SubRecord
     from esplib.utils import FormID
     from fsftools.formid_remap import Remapper
@@ -643,7 +650,8 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
     for sex, target in sorted((chargen or {}).items()):
         hairs = [r for group in groups for f in group.fitted if f.sex == sex and not f.child
                  for r in [existing[('HDPT', f.edid)]]]
-        if not hairs:
+        theirs = sorted((hand_made or {}).get(sex, []), key=lambda r: r.editor_id)
+        if not hairs and not theirs:
             continue                                       # unused: removed below
         edid = f'FSFHair_ChargenOptions{sex.capitalize()}'
         subs = []
@@ -651,6 +659,7 @@ def write_records(path: Path, masters: List[str], groups, plugins, strings_for, 
             sub = SubRecord('LNAM', b'\0' * 4)
             refs.append((sub, h))
             subs.append(sub)
+        subs += [SubRecord('LNAM', struct.pack('<I', out.ref_to(h))) for h in theirs]
         put('FLST', edid, subs + [SubRecord('ANAM', struct.pack('<I', out.ref_to(target)))])
         used.add(('FLST', edid))
     # The remapper added masters for hairs from other plugins (OutputPlugin moved our records if
@@ -687,6 +696,15 @@ def chargen_lists(plugins) -> Dict:
             raise ValueError(f'HeadPartsChargenOptions{sex.capitalize()} ({fid:08X}) not in the load order')
         out[sex] = chain.records[0]
     return out
+
+
+def hand_made_hairs(plugins, plugin_name: str) -> Dict[str, object]:
+    """EditorID -> HDPT, for the head parts defined by a plugin other than the hair plugin: a fitted
+    hair's EditorID among them names a hand-made one (edited by hand, its record taken into the
+    race's plugin), which the stage leaves alone."""
+    from fsftools.load_order import winning_records
+    return {h.editor_id: h for h in winning_records(plugins, 'HDPT')
+            if h.editor_id and _home(int(h.form_id.value), h.plugin).lower() != plugin_name.lower()}
 
 
 def _manifest(plugin_name: str) -> Path:
@@ -746,6 +764,9 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
     child_by_prefix: Dict[str, list] = {}
     skipped, refit, kept = [], 0, 0
     claimed: Dict[str, str] = {}               # file -> the fitted hair writing it
+    theirs = hand_made_hairs(plugins, plugin_name)
+    hand: Dict[str, list] = {}                 # sex -> the adult hand-made hairs, for chargen
+    held = set()                               # the hand-made hairs' EditorIDs
     jobs =[HairJob(prefix, sex, head, members, False) for (prefix, sex), (head, members) in sorted(groups.items())] + \
         [HairJob(prefix, sex, head, members, True) for (prefix, sex), (head, members) in sorted(child_groups.items())]
     for job in jobs:
@@ -762,6 +783,15 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
         for hdpt in hairs:
             takers = [r for r, cfg in job.members if wants(hdpt.editor_id, cfg.hair_include, cfg.hair_exclude)]
             if not takers:
+                continue
+            edid = child_edid(hdpt.editor_id, prefix, sex) if child else fitted_edid(hdpt.editor_id, prefix)
+            if edid in theirs:
+                mine = theirs[edid]
+                log(f'    {edid}: hand-made ({_home(int(mine.form_id.value), mine.plugin)}), not fitted')
+                cache.hold(edid)
+                held.add(edid)
+                if not child:
+                    hand.setdefault(sex, []).append(mine)
                 continue
             why = skip_reason(plugins, files, hdpt)
             if why:
@@ -818,7 +848,7 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
         log(f'  Hair: would fit {total - sum(1 for e, d in fresh.items() if cache.digest(e) == d)} of '
             f'{total}; {len(set(skipped))} skipped')
         return None
-    if not total and not plugin_path.exists():
+    if not total and not hand and not plugin_path.exists():
         return None
     masters = ['Starfield.esm']                # spelled as the race TOMLs spell them
     for cfg in races:
@@ -836,8 +866,8 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
     write_records(plugin_path, masters, [HairGroup(p, a, f) for d in (by_prefix, child_by_prefix)
                                          for p, (a, f) in sorted(d.items())],
                   plugins, strings_for, 'FSFTools hair fit',
-                  chargen=chargen_lists(plugins))
+                  chargen=chargen_lists(plugins), hand_made=hand)
     removed = cache.save()
     log(f'  Hair: {total} fitted hairs in {plugin_path} ({refit} refitted, {kept} up to date); '
-        f'{len(set(skipped))} skipped' + (f'; {removed} files no fit uses any more deleted' if removed else ''))
+        f'{len(set(skipped))} skipped' + (f'; {len(held)} hand-made left alone' if held else '') + (f'; {removed} files no fit uses any more deleted' if removed else ''))
     return plugin_path
