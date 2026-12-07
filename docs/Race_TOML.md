@@ -56,6 +56,38 @@ again over them.
 
 An extra part (a hair tie) goes with its hair: a hand-made hair names its own.
 
+## `[scars]`
+
+Where the race's scar textures are. An NPC keeps its own scar, drawn with the race's textures.
+
+| Key | What it is |
+|---|---|
+| `folder` | **required**: the folder of the race's scar textures, relative to Data. Races can share one |
+| `missing` | the scar to give an NPC whose own scar has no texture in the folder. Unset drops it |
+
+```toml
+[scars]
+folder = "Textures\\Actors\\FSFCanine\\faces\\chargen\\postblenddetails\\scars"
+```
+
+A scar's textures are named for its key as vanilla's are: `<key>_color.dds`, with `_normal`,
+`_ao` and `_rough` beside it (`scar_acrossnose_color.dds` for `Scar_AcrossNose`). The folder has
+a scar if it has the `_color` texture. The furrifier warns at startup about a scar missing any of
+the other three; the bake leaves those maps unscarred.
+
+- **Kept:** the NPC's scar is written with its own key and strength, and the folder's `_color`
+  texture as its path.
+- **Dropped:** a scar the folder has no texture for is left off, or replaced by `missing`. The log
+  says how many of each, by key, in an `INFO` line.
+- **No `[scars]`:** the race's NPCs lose their scars.
+- **FaceGen:** the bake lays the scar into the face's colour, normal, AO and roughness maps. An NPC
+  with a scar gets maps of its own instead of sharing the phenotype's. The AO and roughness match
+  the CK's bake; the normals are close but not exact.
+- **Faces the game builds at runtime** (the player, children) don't read this folder. They use
+  the game's scar groups (`SimpleGroup_Scars_color` and so on), whichever plugin overrides them last.
+
+An NPC's design can set or remove its scar: `tints.Scars` (Designing_NPCs.md).
+
 ## `[[tint_layers]]`
 
 One table per tint slot the race paints.

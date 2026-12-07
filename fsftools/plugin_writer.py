@@ -153,7 +153,7 @@ def _write_appearance_block(npc, change):
 
     block = [_new_sub('EDCT', bytes([len(change.tints)]))]
     for tint in change.tints:
-        block += [_new_sub('MNAM', struct.pack('<I', 1)),  # Simple group
+        block += [_new_sub('MNAM', struct.pack('<I', tint.kind)),  # Simple group; Complex for a scar
                   _new_sub('TNAM', records.zstr(tint.slot)),
                   _new_sub('QNAM', records.zstr(tint.option)),
                   _new_sub('VNAM', records.zstr(tint.texture)),

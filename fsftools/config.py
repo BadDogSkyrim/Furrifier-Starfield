@@ -344,6 +344,8 @@ class RaceConfig:
     crowd_hair_include: List[str] = field(default_factory=list)   # crowd hair/hat armor EditorIDs/globs
     crowd_hair_exclude: List[str] = field(default_factory=list)
     tint_layers: List[TintLayerDef] = field(default_factory=list)
+    scars_folder: Optional[str] = None   # [scars] folder: the race's scar textures, relative to Data
+    scars_missing: Optional[str] = None  # [scars] missing: the key for a scar the folder lacks; None drops it
     morph_defaults: Dict[str, Dict[str, MorphRange]] = field(default_factory=dict)
     breeds: List[BreedDef] = field(default_factory=list)
     problems: List[str] = field(default_factory=list)    # stop the run at startup
@@ -402,7 +404,7 @@ def _table(v) -> Optional[str]:
     return None if isinstance(v, dict) else 'must be a table'
 
 
-RACE_TABLES = {'race', 'hair', 'tint_layers', 'morph_defaults', 'breeds'}
+RACE_TABLES = {'race', 'hair', 'scars', 'tint_layers', 'morph_defaults', 'breeds'}
 RACE_KEYS = {
     'editorid': _name, 'plugin': _name, 'crowd_race_editorid': _name, 'child_race_editorid': _name,
     'child_skin_editorid': _name, 'crowd_manifests': _names, 'tint_plugin': _name,
@@ -410,6 +412,7 @@ RACE_KEYS = {
     'extra_parts': _names, 'extra_parts_male': _names, 'extra_parts_female': _names,
     'facial_hair': _chance, 'facial_hair_male': _chance, 'facial_hair_female': _chance,
 }
+SCAR_KEYS = {'folder': _name, 'missing': _name}
 HAIR_KEYS = {'include': _names, 'exclude': _names, 'crowd_include': _names, 'crowd_exclude': _names}
 TINT_KEYS = {'slot': _name, 'probability': _chance, 'options': _names, 'colors': _names,
              'intensity': lambda v: None}          # checked by tint_intv, with its own message
@@ -512,6 +515,9 @@ def _load_one_race(path: Path) -> RaceConfig:
         raise FurrifyError(f"{path}: [race] needs {' and '.join(missing)}"
                            + (':\n  ' + '\n  '.join(problems) if problems else ''))
     hair = _check(raw.get('hair', {}), HAIR_KEYS, '[hair]', problems)
+    scars = _check(raw.get('scars', {}), SCAR_KEYS, '[scars]', problems)
+    if scars and 'folder' not in scars:
+        problems.append('[scars] needs folder = "<the folder of the race\'s scar textures, relative to Data>"')
     cfg = RaceConfig(
         editorid=r['editorid'],
         plugin=r['plugin'],
@@ -534,6 +540,8 @@ def _load_one_race(path: Path) -> RaceConfig:
         hair_exclude=list(hair.get('exclude', [])),
         crowd_hair_include=list(hair.get('crowd_include', [])),
         crowd_hair_exclude=list(hair.get('crowd_exclude', [])),
+        scars_folder=scars.get('folder'),
+        scars_missing=scars.get('missing'),
         problems=problems,
         path=path,
     )

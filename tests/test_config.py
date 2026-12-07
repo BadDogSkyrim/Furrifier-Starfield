@@ -197,3 +197,21 @@ def test_the_old_human_spelling_reads_as_humanrace(tmp_path):
     assert s.npcs['D'].race == 'HumanRace'
     with pytest.raises(FurrifyError, match='same'):
         scheme(tmp_path, '[proportions]\nHumanRace = 1\n_HUMAN = 3\n')
+
+
+# --- scars ---------------------------------------------------------------------------------------
+
+def test_scars_name_a_folder_and_what_to_do_when_one_is_missing(tmp_path):
+    """[scars] folder: where the race's scar textures are; missing: a key to use for a scar the
+    folder lacks (unset: the scar is dropped)."""
+    r = race(tmp_path, '[scars]\nfolder = "Textures\\\\Actors\\\\FSFCanine\\\\scars"\nmissing = "Scar_01"\n')
+    assert r.problems == []
+    assert r.scars_folder == 'Textures\\Actors\\FSFCanine\\scars' and r.scars_missing == 'Scar_01'
+    plain = race(tmp_path, '')
+    assert plain.scars_folder is None and plain.scars_missing is None
+
+
+def test_scars_need_a_folder_and_know_their_keys(tmp_path):
+    r = race(tmp_path, '[scars]\nmissing = "Scar_01"\nfolder_ = "x"\n')
+    text = '\n'.join(r.problems)
+    assert 'folder_' in text and 'needs folder' in text, r.problems

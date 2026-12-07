@@ -488,6 +488,61 @@ def _texconv():
     return found
 
 
+def read_map(source: Path, work_dir: Path) -> np.ndarray:
+    """A face map (normal, AO, roughness: BC5 or R8) as H x W x 3 float 0-255, through texconv,
+    which reads every format the CK writes."""
+    run = subprocess.run([_texconv(), '-nologo', '-y', '-ft', 'png', '-f', 'R8G8B8A8_UNORM',
+                          '-o', str(work_dir), str(source)], capture_output=True, text=True)
+    made = Path(work_dir) / (Path(source).stem + '.png')
+    if run.returncode != 0 or not made.exists():
+        raise FurrifyError(f"texconv could not read {source}: {run.stdout}")
+    from PIL import Image
+    with Image.open(made) as im:
+        out = np.asarray(im.convert('RGB'), np.float32)
+    made.unlink()
+    return out
+
+
+# A scar is a Complex tint layer: its VNAM is the colour texture, and its other channels lie beside
+# it, named for the map (vanilla's scars, and a race's [scars] folder, name them so).
+SCAR_MAPS = {'normal': '_normal.dds', 'ao': '_ao.dds', 'rough': '_rough.dds'}
+
+
+def scar_layers(change) -> List[Tuple[str, int]]:
+    """(colour texture, INTV) of each scar the NPC has."""
+    from fsftools.race_data import SCAR_COLOR, SCAR_SLOT
+    return [(t.texture, t.intensity) for t in change.tints
+            if t.kind == KIND_COMPLEX and t.slot == SCAR_SLOT and t.texture.lower().endswith(SCAR_COLOR)]
+
+
+def lay_scars(image: np.ndarray, which: str, scars: List[Tuple[str, int]], ctx) -> np.ndarray:
+    """A face map (H x W x 3, 0-255) with each scar's map of the same kind laid over it by the
+    scar colour's alpha at the scar's strength: how the CK bakes a scar into AO and roughness
+    (measured on Crew_Elite_Ezekiel, 2026-12-07). Its normals fit no simple blend; this one brings
+    them closer to the CK's than leaving the scar out. A scar with no such map leaves it as it is."""
+    from fsftools import tint
+    from fsftools.race_data import SCAR_COLOR
+    h, w = image.shape[:2]
+    out = image
+    for colour, intensity in scars:
+        path = colour[:-len(SCAR_COLOR)] + SCAR_MAPS[which]
+        try:
+            found = find_asset(Path(path.replace('\\', '/')), ctx.data_dir, ctx.assets, ctx.out_dir)
+        except FileNotFoundError:
+            found = None
+        if found is None or not Path(found).exists():
+            continue
+        key = ('map', path.lower())
+        if key not in ctx.textures:
+            ctx.textures[key] = read_map(found, ctx.work)
+        detail = tint.sized(ctx.textures[key], h, w)
+        rgba = _load(ctx.data_dir, colour, ctx.textures, ctx.assets, ctx.out_dir)
+        alpha = tint.sized(rgba, h, w)[..., 3:4] if rgba.shape[-1] == 4 else np.ones((h, w, 1), np.float32)
+        alpha = np.minimum(alpha * layer_strength(intensity), 1.0)
+        out = out * (1 - alpha) + detail * alpha
+    return out
+
+
 class FaceMaps:
     """A race's FCT masks and phenotype maps, decoded once each and blended per NPC."""
 
@@ -503,15 +558,7 @@ class FaceMaps:
             source = self.folder / name
             if not source.exists():
                 raise FileNotFoundError(source)
-            run = subprocess.run([_texconv(), '-nologo', '-y', '-ft', 'png', '-f', 'R8G8B8A8_UNORM',
-                                  '-o', str(self.work_dir), str(source)], capture_output=True, text=True)
-            made = self.work_dir / (source.stem + '.png')
-            if run.returncode != 0 or not made.exists():
-                raise FurrifyError(f"texconv could not read {source}: {run.stdout}")
-            from PIL import Image
-            with Image.open(made) as im:
-                self.images[name] = np.asarray(im.convert('RGB'), np.float32)
-            made.unlink()
+            self.images[name] = read_map(source, self.work_dir)
         return self.images[name]
 
     def has_maps(self, phenotype: str) -> bool:
@@ -813,13 +860,16 @@ def bake_textures(plan: FacePlan, baked_parts: List, ctx: FaceGenContext):
     layers += [(path, colour, FULL_INTENSITY) for path, colour in follicles]
     write_color_dds(tex / f'{plan.ident}_Color.dds',
                     composite_face(ctx.data_dir, bases, layers, ctx.textures, ctx.assets, ctx.out_dir))
+    scars = scar_layers(change)        # a scarred NPC's maps are its own, not the phenotype's
     for suffix in ('ao', 'rough'):
-        channel = maps.blend(suffix, region)[..., 0]
+        channel = maps.blend(suffix, region)
+        channel = (lay_scars(channel, suffix, scars, ctx) if scars else channel)[..., 0]
         if suffix == 'rough' and follicles:
             channel = follicle_rough(channel, [(_load(ctx.data_dir, p, ctx.textures, ctx.assets, ctx.out_dir), c)
                                               for p, c in follicles])
         _link_or_write(ctx.shared, tex / f'{plan.ident}_{suffix}.dds', lambda p, c=channel: write_r8_dds(p, c))
-    ctx.normals.append((tex / f'{plan.ident}_Normal.dds', maps.blend('normal', region)))
+    normal = maps.blend('normal', region)
+    ctx.normals.append((tex / f'{plan.ident}_Normal.dds', lay_scars(normal, 'normal', scars, ctx) if scars else normal))
     ctx.flush_normals(at_least=40)
 
 

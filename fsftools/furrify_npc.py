@@ -5,14 +5,14 @@ record writes are in plugin_writer.py; this module is pure logic + data.
 """
 import struct
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
-from fsftools.config import MorphRange
+from fsftools.config import INTV_PER_UNIT as FULL_INTV, MorphRange
 from fsftools.errors import FurrifyError
 from fsftools import records
 from fsftools.probability import _stable_hash
-from fsftools.race_data import RaceAppearance
-from fsftools.records import KIND_MODULATION, KIND_SIMPLE, PART_FACE, PART_HAIR
+from fsftools.race_data import SCAR_SLOT, RaceAppearance
+from fsftools.records import KIND_COMPLEX, KIND_MODULATION, KIND_SIMPLE, PART_FACE, PART_HAIR
 
 
 @dataclass
@@ -23,6 +23,7 @@ class TintEntry:
     color: bytes     # NNAM — zero for full-colour textures
     intensity: int   # INTV
     color_name: Optional[str] = None   # the colour's key in the slot's Modulation group, for --show
+    kind: int = KIND_SIMPLE            # MNAM: Simple (VNAM a texture), or Complex for a scar
 
 
 @dataclass
@@ -47,6 +48,8 @@ class NpcChange:
     hair_color: Optional[str] = None     # HCOL, only when designed: otherwise the NPC keeps its own
     eye_color: Optional[str] = None      # ECOL, likewise
     designed: List[str] = field(default_factory=list)        # the keys its scheme design set
+    # (key, the race's fallback key or None) for each of its scars the race's [scars] folder lacks
+    dropped_scars: List[Tuple[str, Optional[str]]] = field(default_factory=list)
 
 
 class DesignError(FurrifyError):
@@ -317,7 +320,7 @@ def _plan_tints(change, appearance, signature, design=None, problems=None):
     designed = design.tints if design is not None else {}
     slots = [layer.slot for layer in appearance.cfg.tint_layers]
     for slot in designed:
-        if slot not in slots:
+        if slot not in slots and not (slot == SCAR_SLOT and getattr(appearance, 'scars', None) is not None):
             problems.append(f"tints.{slot}: the race tints only {', '.join(slots)}")
     for i, layer in enumerate(appearance.cfg.tint_layers):
         d = designed.get(layer.slot)
@@ -351,6 +354,55 @@ def _plan_tints(change, appearance, signature, design=None, problems=None):
         else:
             color, color_name = b'\0\0\0\0', None
         change.tints.append(TintEntry(layer.slot, name, texture, color, intensity, color_name))
+    _plan_scars(change, appearance, designed.get(SCAR_SLOT), problems)
+
+
+def npc_scars(npc) -> List[TintEntry]:
+    """The NPC's own scars: its tint array's Complex entries in the Scars slot."""
+    return [t for t in npc_tint_entries(npc) if t.kind == KIND_COMPLEX and t.slot == SCAR_SLOT]
+
+
+def npc_tint_entries(npc) -> List[TintEntry]:
+    """Every entry of the NPC's tint array (MNAM TNAM QNAM VNAM NNAM INTV), in order."""
+    subs = list(npc.subrecords)
+    out = []
+    for i, s in enumerate(subs):
+        if s.signature == 'TNAM' and i + 4 < len(subs) and i > 0 and subs[i - 1].signature == 'MNAM' \
+                and [x.signature for x in subs[i + 1:i + 5]] == ['QNAM', 'VNAM', 'NNAM', 'INTV']:
+            out.append(TintEntry(records.text(s), records.text(subs[i + 1]), records.text(subs[i + 2]),
+                                 bytes(subs[i + 3].data), struct.unpack('<I', subs[i + 4].data)[0],
+                                 kind=struct.unpack('<I', subs[i - 1].data)[0]))
+    return out
+
+
+def _plan_scars(change, appearance, designed, problems):
+    """The NPC's scar with the textures of the race's [scars] folder: its own key if the folder has
+    it, else the race's fallback key, else none (the key goes in change.dropped_scars). A designed
+    scar (tints.Scars) replaces it; 'none' removes it. A race with no folder keeps no scars.
+    change.dropped_scars gets (key, the fallback or None) for each scar the folder lacks."""
+    folder = getattr(appearance, 'scars', None)
+    own = npc_scars(change.source)
+    if folder is None:
+        change.dropped_scars += [(t.option, None) for t in own]
+        return
+    if designed is not None:
+        if designed.option == 'none':
+            return
+        if designed.option.lower() not in folder:
+            problems.append(f"tints.{SCAR_SLOT}: no scar {designed.option} in {appearance.cfg.scars_folder}")
+            return
+        strength = designed.intensity if designed.intensity is not None else (own[0].intensity if own else FULL_INTV)
+        own = [TintEntry(SCAR_SLOT, designed.option, '', b'\0' * 4, strength, kind=KIND_COMPLEX)]
+    fallback = appearance.cfg.scars_missing
+    for scar in own:
+        key = scar.option
+        if key.lower() not in folder:
+            change.dropped_scars.append((key, fallback))
+            if fallback is None:
+                continue
+            key = fallback
+        change.tints.append(TintEntry(SCAR_SLOT, key, folder[key.lower()], b'\0' * 4, scar.intensity,
+                                      kind=KIND_COMPLEX))
 
 
 def roll_morph(rng: MorphRange, signature: str, key: str) -> Optional[float]:
@@ -448,21 +500,18 @@ def _plan_face(change, appearance, phenotype, signature, design=None, problems=N
 def change_from_npc(npc, plugins) -> NpcChange:
     """The appearance an NPC's record already has, as an NpcChange: what the FaceGen bake needs to
     bake it as it stands (a chargen preset, say). Reads the race, tone, head parts, the Simple tint
-    layers, the phenotype and the morph groups, in the layout plugin_writer writes."""
+    layers and the scar, the phenotype and the morph groups, in the layout plugin_writer writes."""
     from fsftools.load_order import npc_sex
     race = plugins.resolve_reference(npc, 'RNAM')
     if race is None:
         raise ValueError(f"{npc.editor_id}: its race doesn't resolve")
     parts = [plugins.resolve_form_id(s.get_form_id(0), npc.plugin) for s in npc.get_subrecords('PNAM')]
     subs = list(npc.subrecords)
-    tints, groups, regions = [], {}, []
+    tints = [t for t in npc_tint_entries(npc) if t.kind == KIND_SIMPLE
+             or (t.kind == KIND_COMPLEX and t.slot == SCAR_SLOT)]
+    groups, regions = {}, []
     for i, s in enumerate(subs):
-        if s.signature == 'TNAM' and i + 4 < len(subs) and i > 0 and subs[i - 1].signature == 'MNAM' \
-                and [x.signature for x in subs[i + 1:i + 5]] == ['QNAM', 'VNAM', 'NNAM', 'INTV']:
-            if struct.unpack('<I', subs[i - 1].data)[0] == 1:          # Simple: VNAM is a texture
-                tints.append(TintEntry(records.text(s), records.text(subs[i + 1]), records.text(subs[i + 2]), bytes(subs[i + 3].data),
-                                       struct.unpack('<I', subs[i + 4].data)[0]))
-        elif s.signature == 'BMPN' and i + 1 < len(subs) and subs[i + 1].signature == 'BMPV':
+        if s.signature == 'BMPN' and i + 1 < len(subs) and subs[i + 1].signature == 'BMPV':
             groups[records.text(s)] = struct.unpack('<f', subs[i + 1].data)[0]
         elif s.signature == 'FMRG':
             regions.append(records.text(s))

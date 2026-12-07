@@ -409,6 +409,20 @@ def report_plan(r: Run):
         print("# end of --show")
 
 
+def report_scars(changes):
+    """INFO: the NPCs' scars their race's [scars] folder has no texture for, by key: dropped, or
+    the race's fallback in their place."""
+    from collections import Counter
+    dropped = Counter(key for c in changes for key, instead in c.dropped_scars if instead is None)
+    replaced = Counter((key, instead) for c in changes for key, instead in c.dropped_scars if instead)
+    if dropped:
+        print(f"  INFO: {sum(dropped.values())} scars dropped, their race has no texture for them: "
+              + ', '.join(f'{k} ({n})' for k, n in sorted(dropped.items())))
+    if replaced:
+        print(f"  INFO: {sum(replaced.values())} scars replaced by their race's fallback: "
+              + ', '.join(f'{k} -> {i} ({n})' for (k, i), n in sorted(replaced.items())))
+
+
 def write(r: Run) -> int:
     """The plugin: NPC overrides, outfits with the race's own pieces, the child perk, the crowd.
     Returns how many NPCs were refused."""
@@ -433,6 +447,7 @@ def write(r: Run) -> int:
               f"the race's head; {len(unfitted)} hairs have no fitted copy and stay human")
         if unfitted and args.verbose:
             print('    ' + ', '.join(unfitted))
+    report_scars(changes)
 
     out_path = out_dir / r.out_name
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -58,6 +58,9 @@ your usual flags (`--keep-hair`) to see what your run makes. It takes more than 
   it toward solid, up to 2.0, which doubles the opacity, so any part painted half-opaque or more
   goes fully opaque and the soft edges harden. Without `intensity` it takes the layer's. Without
   `color`, a mask slot's colour is rolled.
+- **Scars:** `tints.Scars` when the race TOML has `[scars]`: a scar's key (`"Scar_AcrossNose"`) the
+  race's scar folder has, or `"none"` to remove the NPC's own. Without `intensity` it takes the
+  strength of the NPC's own scar, or 1.0 if it had none.
 - **Morphs:** a region's total can't pass 1.0. Rolled blends shrink to fit beside the values you
   set.
 

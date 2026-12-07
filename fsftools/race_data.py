@@ -13,6 +13,9 @@ from fsftools.config import RaceConfig
 from fsftools.records import (FLAG_EXTRA_PART, FLAG_FEMALE, FLAG_MALE, FLAG_PLAYABLE, KIND_COMPLEX,
                               KIND_MODULATION, KIND_SIMPLE, PART_FACIAL_HAIR)
 
+SCAR_SLOT = 'Scars'          # the tint slot (TNAM) of a scar: a Complex group, four channels
+SCAR_COLOR = '_color.dds'    # a scar's colour texture ends so; its other channels, _normal/_ao/_rough
+
 
 class AvmIndex(dict):
     """AVMD groups by (kind, TNAM), plus `by_edid`, the same groups by EditorID (what a Complex
@@ -143,6 +146,7 @@ class RaceAppearance:
         self.morph_keys = {records.text(sr) for sr in self.race.get_subrecords('MPGM')}
         self.tints = self._load_tints(avm, Path(data_dir))
         self.colors = self._load_tint_colors(avm)
+        self.scars = self._load_scars(Path(data_dir))
         self._check_phenotypes()
         self._check_tones(avm)
         self._check_morphs()
@@ -285,6 +289,31 @@ class RaceAppearance:
                 if not (data_dir / texture.replace('\\', '/')).exists():
                     self.warnings.append(f"{layer.slot} {name}: {texture} is not loose in Data")
             out[layer.slot] = options
+        return out
+
+    def _load_scars(self, data_dir: Path) -> Optional[Dict[str, str]]:
+        """{scar key, lowercased: its colour texture, relative to Data} from the race's [scars]
+        folder, or None when the race has none. A key is a `<key>_color.dds` in the folder, as
+        vanilla names its scars; the bake finds the other channels beside it."""
+        folder = self.cfg.scars_folder
+        if folder is None:
+            return None
+        where = data_dir / folder.replace('\\', '/')
+        if not where.is_dir():
+            self.problems.append(f"[scars] folder {folder} isn't in Data")
+            return {}
+        names = {f.name.lower(): f.name for f in where.iterdir()}
+        out = {name[:-len(SCAR_COLOR)]: f'{folder.rstrip(chr(92) + "/")}\\{names[name]}'
+               for name in names if name.endswith(SCAR_COLOR)}
+        for key in sorted(out):
+            lacking = [c for c in ('normal', 'ao', 'rough') if f'{key}_{c}.dds' not in names]
+            if lacking:
+                self.warnings.append(f"[scars] {key}{SCAR_COLOR} has no {', '.join(lacking)} beside it: "
+                                     f"the bake leaves those maps unscarred")
+        missing = self.cfg.scars_missing
+        if missing is not None and missing.lower() not in out:
+            self.problems.append(f"[scars] missing = {missing}: the folder {folder} has no "
+                                 f"{missing.lower()}{SCAR_COLOR}")
         return out
 
     def _load_tint_colors(self, avm):
