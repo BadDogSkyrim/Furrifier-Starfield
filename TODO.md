@@ -78,3 +78,15 @@ entries, zlib; see the BA2 recipe in memory) and look a material up in all of th
 material is found, not merely excused because vanilla's nif names it. SFBGS001's hair material
 (`materials\actors\dlc001\human\hair\sfbgs001_short_hair_shared.mat`) is in none of the names
 listed so far: find where it lives first.
+
+## Tests: `tests/out` holds only the latest run's output
+
+**Status:** to do (Bad Dog 2026-12-07).
+
+Test output in `tests/out` is kept for Bad Dog to check, then can go. Clear it at the start of each
+pytest session (a session hook in `conftest.py`), so a run's results stay until the next run.
+
+`data_view` (the merged view of Data that `fsfdata.game_data()` reuses between runs) may stay, but
+not under `tests/out`: `out` is for test output only. Move it (`fsfdata.VIEW`, `make_snapshot.py`
+`VIEW`) somewhere of its own, e.g. `tests/data_view`, gitignored. It's hard links and junctions
+into Data: delete the old one with `overlay.clear_view`, never a plain recursive delete.
