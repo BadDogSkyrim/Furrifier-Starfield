@@ -339,6 +339,8 @@ class RaceConfig:
     facial_hair: Optional[float] = None
     facial_hair_male: Optional[float] = None
     facial_hair_female: Optional[float] = None
+    # The race's jewelry set: a vanilla piece is swapped for <prefix>_<its name past Human_>; None drops jewelry
+    jewelry_prefix: Optional[str] = None
     hair_include: List[str] = field(default_factory=list)   # source hair EditorIDs/globs; empty = all
     hair_exclude: List[str] = field(default_factory=list)
     crowd_hair_include: List[str] = field(default_factory=list)   # crowd hair/hat armor EditorIDs/globs
@@ -411,6 +413,7 @@ RACE_KEYS = {
     'skin_tones': _tones, 'skin_tones_male': _tones, 'skin_tones_female': _tones,
     'extra_parts': _names, 'extra_parts_male': _names, 'extra_parts_female': _names,
     'facial_hair': _chance, 'facial_hair_male': _chance, 'facial_hair_female': _chance,
+    'jewelry_prefix': _name,
 }
 SCAR_KEYS = {'folder': _name, 'missing': _name}
 HAIR_KEYS = {'include': _names, 'exclude': _names, 'crowd_include': _names, 'crowd_exclude': _names}
@@ -536,6 +539,7 @@ def _load_one_race(path: Path) -> RaceConfig:
         facial_hair=r.get('facial_hair'),
         facial_hair_male=r.get('facial_hair_male'),
         facial_hair_female=r.get('facial_hair_female'),
+        jewelry_prefix=r.get('jewelry_prefix'),
         hair_include=list(hair.get('include', [])),
         hair_exclude=list(hair.get('exclude', [])),
         crowd_hair_include=list(hair.get('crowd_include', [])),

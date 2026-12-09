@@ -423,6 +423,19 @@ def report_scars(changes):
               + ', '.join(f'{k} -> {i} ({n})' for (k, i), n in sorted(replaced.items())))
 
 
+def report_jewelry(changes):
+    """INFO: the jewelry pieces the NPCs lost for want of their race's copy, by piece (the copies
+    still to make). WARN: a copy that's there but can't be worn, and why."""
+    from collections import Counter
+    dropped = Counter(piece for c in changes for piece, why in c.dropped_jewelry if why is None)
+    wrong = Counter((piece, why) for c in changes for piece, why in c.dropped_jewelry if why)
+    if dropped:
+        print(f"  INFO: {sum(dropped.values())} jewelry pieces dropped, their race has no copy: "
+              + ', '.join(f'{k} ({n})' for k, n in sorted(dropped.items())))
+    for (piece, why), n in sorted(wrong.items()):
+        print(f"  WARN: {piece} dropped from {n} NPCs: {why}")
+
+
 def write(r: Run) -> int:
     """The plugin: NPC overrides, outfits with the race's own pieces, the child perk, the crowd.
     Returns how many NPCs were refused."""
@@ -435,8 +448,10 @@ def write(r: Run) -> int:
     for c in races.values():
         if c.plugin not in masters:
             masters.append(c.plugin)
-    # Kept hair fitted to a race's head comes from the hair plugin (hair_stage).
-    kept_from = {Path(h.plugin.file_path).name for c in changes for h in c.kept_hair}
+    # Head parts may come from other plugins: kept hair fitted to a race's head from the hair
+    # plugin (hair_stage), jewelry from wherever its copy is.
+    kept_from = {Path(h.plugin.file_path).name for c in changes for h in c.head_parts
+                 if getattr(h, 'plugin', None) is not None}
     for name in [n for n in r.order if n in kept_from]:
         if name.lower() not in (m.lower() for m in masters):
             masters.append(name)
@@ -448,6 +463,7 @@ def write(r: Run) -> int:
         if unfitted and args.verbose:
             print('    ' + ', '.join(unfitted))
     report_scars(changes)
+    report_jewelry(changes)
 
     out_path = out_dir / r.out_name
     out_dir.mkdir(parents=True, exist_ok=True)

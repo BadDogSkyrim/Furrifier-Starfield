@@ -12,7 +12,7 @@ from fsftools.errors import FurrifyError
 from fsftools import records
 from fsftools.probability import _stable_hash
 from fsftools.race_data import SCAR_SLOT, RaceAppearance
-from fsftools.records import KIND_COMPLEX, KIND_MODULATION, KIND_SIMPLE, PART_FACE, PART_HAIR
+from fsftools.records import KIND_COMPLEX, KIND_MODULATION, KIND_SIMPLE, PART_FACE, PART_HAIR, PART_JEWELRY
 
 
 @dataclass
@@ -50,6 +50,8 @@ class NpcChange:
     designed: List[str] = field(default_factory=list)        # the keys its scheme design set
     # (key, the race's fallback key or None) for each of its scars the race's [scars] folder lacks
     dropped_scars: List[Tuple[str, Optional[str]]] = field(default_factory=list)
+    # (vanilla piece, None or why its copy can't be worn) for each jewelry piece with no copy it can wear
+    dropped_jewelry: List[Tuple[str, Optional[str]]] = field(default_factory=list)
 
 
 class DesignError(FurrifyError):
@@ -163,6 +165,10 @@ def plan_individual_furrification(npc_rec, appearance: RaceAppearance, breed_nam
         change.unfitted_hair = [h.editor_id for h, o in zip(change.kept_hair, own)
                                 if h is o and h.get_subrecord('MODL') is not None]   # no model: nothing to fit
         change.head_parts += change.kept_hair
+    if plugins is not None and not child_race:
+        worn, change.dropped_jewelry = npc_jewelry(npc_rec, plugins,
+                                                   getattr(appearance.cfg, 'jewelry_prefix', None))
+        change.head_parts += worn
     _plan_tints(change, appearance, signature, design, problems)
     _plan_face(change, appearance, phenotype, signature, design, problems)
     if design is not None:
@@ -260,6 +266,37 @@ def npc_hair_parts(npc_rec, plugins, fitted_prefix: Optional[str] = None,
                 part = fitted_hair(plugins, part.editor_id or '', fitted_prefix, sex) or part
             out.append(part)
     return out
+
+
+def npc_jewelry(npc_rec, plugins, prefix: Optional[str]) -> Tuple[List[object], List[Tuple[str, Optional[str]]]]:
+    """The race's copies of the NPC's jewelry (HDPT type 7), and what it can't wear.
+
+    A piece's copy is named as the hair stage names fitted hair, from the race TOML's
+    jewelry_prefix: Human_Female_Jewelry_Hoops_F -> FSFCanine_Female_Jewelry_Hoops_F. A piece
+    already named for the prefix is its own copy. Returns (the copies, [(piece, why)]): why is None
+    when there's no copy, or says what's wrong with the one there is. No prefix: no jewelry and
+    nothing to report, as the race wants none."""
+    from fsftools.hair_stage import fitted_edid
+    if not prefix:
+        return [], []
+    worn, dropped = [], []
+    for s in npc_rec.get_subrecords('PNAM'):
+        part = plugins.resolve_form_id(s.get_form_id(0), npc_rec.plugin)
+        if records.part_type(part) != PART_JEWELRY:
+            continue
+        edid = part.editor_id or ''
+        if edid.lower().startswith(prefix.lower() + '_'):
+            worn.append(part)
+            continue
+        name = fitted_edid(edid, prefix)
+        copy = plugins.get_record_by_edid('HDPT', name)
+        if copy is None:
+            dropped.append((edid, None))
+        elif records.part_type(copy) != PART_JEWELRY:
+            dropped.append((edid, f"{name} is type {records.part_type(copy)}, not jewelry ({PART_JEWELRY})"))
+        else:
+            worn.append(copy)
+    return worn, dropped
 
 
 def _pick(options, signature: str, salt: str):

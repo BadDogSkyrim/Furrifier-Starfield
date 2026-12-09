@@ -7,6 +7,12 @@ The tools have a home of their own: `sf_racecheck`, `sf_tintbake`, `uv_transfer`
 through `fsftools/deps.py`: the `PYNIFLY` environment variable, a development checkout, or the
 PyNifly extension installed in Blender. esplib comes from pip.
 
+- **NPCs keep their jewelry, in the race's own pieces.** A race TOML's `jewelry_prefix`
+  (`"FSFCanine"`) names its jewelry set: a vanilla piece an NPC wears is swapped for the piece
+  named like a fitted hair (`Human_Female_Jewelry_Hoops_F` -> `FSFCanine_Female_Jewelry_Hoops_F`).
+  A piece with no copy in the load order is dropped, and the run lists those by piece with how many
+  NPCs lost each, so you can see which to make next. A race without the key drops jewelry, as
+  before. Children get none.
 - **Design an NPC's look in the scheme.** An `[npcs.<EditorID>]` table sets any of race, breed,
   phenotype, skin tone, hair and facial hair and their colours, eye colour, tint layers and face morphs;
   what it leaves out is rolled as before. `--show <EditorID>` prints the NPC's rolled look as a
