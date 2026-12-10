@@ -188,6 +188,24 @@ ZERO_RECORD_CRASH = ("No key moves a vertex. The CK's MorphRenderPass logs \"inv
                      "and crashes on it.")
 
 
+def check_morph_path(rep, area, who, label, sig, rel):
+    """A TCMP/TMPP path the game can't use even with the files in place: a trailing slash (a
+    bridge piercing was invisible in game) or no leading "Meshes\\" (a piece misbehaved). All
+    1,167 vanilla morph paths start with Meshes\\ and none ends in a slash. Reports a failure
+    for each and returns the path as the game expects it, so the file checks can go on."""
+    fixed = rel
+    if rel.rstrip() != rel.rstrip().rstrip('\\/'):
+        fixed = rel.rstrip().rstrip('\\/')
+        rep.fail(area, f"{who}{label} {sig} path ends in a slash",
+                 [rel, "The game doesn't find morph.dat behind it. Remove the trailing slash."])
+    if not fixed.replace('/', '\\').lower().startswith('meshes\\'):
+        fixed = 'Meshes\\' + fixed.lstrip('\\/')
+        rep.fail(area, f"{who}{label} {sig} path doesn't start with Meshes\\",
+                 [rel, "Morph paths are relative to Data, not to Meshes: start it with "
+                       "Meshes\\ as vanilla's do."])
+    return fixed
+
+
 def check_part_morphs(rep, data, hdpt, plugins):
     """A head part's morphs -- facial hair, eyebrows, ears, anything but the race's face, which
     check_morphs judges against the race's declared keys.
@@ -210,6 +228,7 @@ def check_part_morphs(rep, data, hdpt, plugins):
         rel = text(mrph, sig)
         if not rel:
             continue
+        rel = check_morph_path(rep, 'morphs', f"{who}: ", label, sig, rel)
         f = data_path(data, rel, 'morph.dat')
         if not os.path.exists(f):
             rep.fail('morphs', f"{who}: no {label} morph.dat", rel)
@@ -245,6 +264,7 @@ def check_morphs(rep, data, mrph, declared_names, head_verts, composed_names=Non
         if not rel:
             rep.fail('morphs', f"MRPH has no {sig} ({label} morph path)")
             continue
+        rel = check_morph_path(rep, 'morphs', '', label, sig, rel)
 
         d = data_path(data, rel)
         f = data_path(data, rel, 'morph.dat')
@@ -1489,6 +1509,7 @@ def check_body_morph(rep, data, who, label, mrph_rec, model_rel):
         d = text(mrph_rec, sig)
         if not d:
             continue
+        d = check_morph_path(rep, 'body', f"{who}: ", label, sig, d)
         f = data_path(data, d, 'morph.dat')
         if not os.path.exists(f):
             rep.info('body', f"{who}: {label} morph.dat not loose (vanilla, in a BA2?)", d)

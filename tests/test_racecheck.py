@@ -1325,6 +1325,34 @@ def TEST_SF_RACECHECK_PART_MORPHS():
             assert TT.is_eq(r.findings, [], f"{quiet}: nothing to check here "
                                             f"(no morph; the face has its own check)")
 
+        # Paths the game can't use, though the files are there. A trailing slash made a
+        # bridge piercing invisible in game; a path without "Meshes\" misbehaved too. All
+        # 1,167 vanilla morph paths start with Meshes\ and none ends in a slash.
+        p2 = Plugin.new_plugin(os.path.join(d, 'RCPaths.esm'), masters=[], game='fo4',
+                               is_esm=True)
+        part(p2, 'RCSlash', BEARD, chargen='Meshes\\Morphs\\RC\\chargen\\Partial\\',
+             perf='Meshes/Morphs/RC/performance/Partial')
+        part(p2, 'RCNoMeshes', BEARD, chargen='Morphs\\RC\\chargen\\Partial',
+             perf='Meshes\\Morphs\\RC\\performance\\Partial')
+        p2.save_as(os.path.join(d, 'RCPaths.esm'))
+        rep2 = sf_racecheck.Report()
+        plugins2 = sf_racecheck.load_plugins(rep2, [d], ['RCPaths.esm'])
+        parts2 = {h.editor_id: h for h in sf_racecheck.winning_records(plugins2, 'HDPT')}
+        for edid, words in (('RCSlash', 'slash'), ('RCNoMeshes', 'Meshes')):
+            r = sf_racecheck.Report()
+            sf_racecheck.check_part_morphs(r, [d], parts2[edid], plugins2)
+            fails = findings(r, sf_racecheck.FAIL)
+            assert TT.is_eq(len(fails), 1, f"{edid}: one FAIL, for the chargen path: {fails}")
+            assert edid in str(fails[0]) and words in str(fails[0]) \
+                and 'chargen' in str(fails[0]), f"{edid}: the failure says what's wrong: {fails}"
+
+        # The face's check uses the same rule.
+        r = sf_racecheck.Report()
+        sf_racecheck.check_morphs(r, [d], plugins2.resolve_reference(parts2['RCSlash'], 'MNAM'),
+                                  None, None)
+        assert 'slash' in str(findings(r, sf_racecheck.FAIL)), \
+            f"the face's check catches a trailing slash: {r.findings}"
+
         # The face's own check catches a zero-record file too, not only its empty keys.
         r = sf_racecheck.Report()
         sf_racecheck.check_morphs(r, [d], plugins.resolve_reference(parts['RCFace'], 'MNAM'),
