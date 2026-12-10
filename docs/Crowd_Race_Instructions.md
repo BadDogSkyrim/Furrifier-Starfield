@@ -20,16 +20,17 @@ A crowd race puts head and arms in one ARMA mesh with its own UV and texture set
 10. Unhide left arm and eye. Superimpose left-side islands over right-side islands.
 11. Select regular eyes, arms, and head and crowd head, crowd head active.
 12. Run `uv_transfer.py`. Note it writes `<phenotype>.paint.ps1`.
-13. Export the crowd head (this is a trial export so don't sweat it)
-14. Edit `<phenotype>.paint.ps1` to fix the file paths.
+13. Set crowd head armatures to the crowd armatures
+14. Export the crowd head (this is a trial export so don't sweat it)
 
 ## Generate template textures
 
 The crowd heads need textures assembled from the original head part textures.
 
-13. Use the given `.paint.ps` batch file to generate all the texture layers (color, ao, normal, rough). 
-14. Convert new texture files to DDS with `sf_textconv.py`.
-16. Back in blender, put the generated texture layers in the crowd head's shader (this may not be necessary, but make things look better).
+1.  Edit `<phenotype>.paint.ps1` to fix the file paths.
+2.  Run the batch file to generate all the texture layers (color, ao, normal, rough). 
+3.  Convert new texture files to DDS with `sf_textconv.py`.
+4.  Back in blender, put the generated texture layers in the crowd head's shader (this may not be necessary, but make things look better).
 
 ## Generate crowd heads for all phenotypes
 
@@ -42,7 +43,8 @@ Paint is per UV layout, not per phenotype. Phenotypes that are reshapes of the s
     - The crowd head has one material slot, its crowd material. With several, the active slot's material is the one written.
     - The `_faceBones` companion is a plain copy of the head, not a face rig. The game draws a crowd head from its companion, and the crowd skeleton has no face bones.
     - Starfield Morphs → `crowd` is on, and `performance_path` is where the crowd morph goes (one shared by all phenotypes, or one each with `{shape}`). With `crowd` on, export writes only the performance `morph.dat`, holding vanilla's 11 crowd keys with each R key merged into its L, averaged where both move a vertex (crowd faces animate both sides from the L keys), and no chargen file. Build 47 on.
-2.  In xEdit, create crowd head records for each phenotype you generated.
+2.  [Repeat for the other sex]
+3.  In xEdit, create crowd head records for each phenotype you generated.
     - "Hide Head" first person flag
     - Assigned to the crowd race (the plugin build copies these and puts them on `HumanCrowdRace`)
     - Model references the phenotype nif
@@ -52,19 +54,21 @@ Paint is per UV layout, not per phenotype. Phenotypes that are reshapes of the s
 
 A crowd head's jaw and chin are in its mesh, and nothing morphs a beard to fit it (crowd actors have no chargen morph values), so each beard is fitted to its head and exported with it.
 
-- Keep the beard in the head's .blend with the same `_`, `_thin`, `_overweight` shape keys, so one export writes all body types.
-- Export it into a `Beards` folder under the heads folder, named `<head>_<beard>.nif`, e.g. `Beards\Crowd_Head_Fox_md1_Ruff01.nif` (plus `_thin`, `_overweight`). Every body type the head has needs its beard; the bake refuses a gap.
-- Give it its performance morph so it follows the face: Starfield Morphs → `crowd` on, `performance_path` one folder per head's beard, e.g. `Meshes\Morphs\FSFFox\Male\Performance\Crowd_Fox_md1_Ruff04`. In the recipe's `[beards]`, `morphs = "Meshes/Morphs/FSFFox/Male/Performance/{beard}"` (`{beard}` is `<head>_<beard>`); the bake checks each `morph.dat` is there, and the builder links it to the beard addon.
-- In the recipe, a `[beards]` table: `percent` (about how many variants get a beard: 100 all, 0 none; default 50; at 100 a head with no beard is left out, with a warning) and `colors`, the Simple AVM group the beard addon names for its colour (`FSFFox_Crowd_Beard_Colors`).
+- **Make crowd beards** in the head's .blend with the same phenotype settings as the head and the same `_`, `_thin`, `_overweight` shape keys, so one export writes all body types.
+- **Export them** into a `Beards` folder under the crowd heads folder, named `<head>_<beard>.nif`, e.g. `Beards\Crowd_Head_Fox_md1_Ruff01.nif` (plus `_thin`, `_overweight`). Every body type the head has needs its beard; the bake refuses a gap.
+- **Create a beard record**. Give it its performance morph so it follows the face: Starfield Morphs → `crowd` on, `performance_path` one folder per head's beard, e.g. `Meshes\Morphs\FSFFox\Male\Performance\Crowd_Fox_md1_Ruff04`. 
+- **In the recipe**
+  - In the recipe's `[beards]`, `morphs = "Meshes/Morphs/FSFFox/Male/Performance/{beard}"` (`{beard}` is `<head>_<beard>`); the bake checks each `morph.dat` is there, and the builder links it to the beard addon.
+  - In the recipe, a `[beards]` table: `percent` (about how many variants get a beard: 100 all, 0 none; default 50; at 100 a head with no beard is left out, with a warning) and `colors`, the Simple AVM group the beard addon names for its colour (`FSFFox_Crowd_Beard_Colors`).
 - Variant names end `b<beard>` or `b0` (e.g. `…_sk2_d1c3e5bRuff01`). Each gets one of its head's beards, or none, picked the same way every bake. The beard doesn't change the texture, so the texture, material and nif are named without it.
 
 ## Bake crowd head variants
 
 The template textures are just the base level, not including the postblenddetails layers. This step creates unique crowd heads, textures, and materials for every phenotype, body weight, skin tone, eye color, and combination of postblenddetail layers. 
 
-18.  Deploy in Vortex, so the recipe's `heads` folder (under the game's Data) has the new head nifs.
-19.  If necessary, create the recipe `.TOML` file. (Only has to be done once.) A recipe paints one UV layout and starts the faces from one phenotype's tone list. Heads that share a layout share a recipe, even when they are different meshes (other phenotypes, or decimated): the bake paints in UV space and never looks at the head's vertices. Heads with a different layout, or that need a different phenotype's tone list, need a recipe of their own. When they share a folder, `heads` can be a pattern on the nif names, e.g. `.../Mesh/Female/crowdf_fennec_*.nif`. Give each recipe `race_config`, the furrifier's race file (in FSF, `FSFTools/furrify/races/FSFFoxRace.toml`; recipes live in `FSFTools/crowd/<race>/`, so the path is `../../furrify/races/FSFFoxRace.toml`): each head is then baked only in the tones of the breed whose `crowd_heads` match it, the same tones the plugin build will keep, and a head no breed takes is an error. The dry run shows each head's breed and tones.
-20.  Bake:
+18.  **Deploy** in Vortex, so the recipe's `heads` folder (under the game's Data) has the new head nifs.
+19.  **Create the recipe `.TOML` file**. (Only has to be done once.) A recipe paints one UV layout and starts the faces from one phenotype's tone list. Heads that share a layout share a recipe, even when they are different meshes (other phenotypes, or decimated): the bake paints in UV space and never looks at the head's vertices. Heads with a different layout, or that need a different phenotype's tone list, need a recipe of their own. When they share a folder, `heads` can be a pattern on the nif names, e.g. `.../Mesh/Female/crowdf_fennec_*.nif`. Give each recipe `race_config`, the furrifier's race file (in FSF, `FSFTools/furrify/races/FSFFoxRace.toml`; recipes live in `FSFTools/crowd/<race>/`, so the path is `../../furrify/races/FSFFoxRace.toml`): each head is then baked only in the tones of the breed whose `crowd_heads` match it, the same tones the plugin build will keep, and a head no breed takes is an error. The dry run shows each head's breed and tones.
+20.  **Bake**:
     ```
     python C:\Modding\Starfield\FSFTools\sf_tintbake.py bake CrowdHead_fox_female.toml --dry-run --limit 3
     python C:\Modding\Starfield\FSFTools\sf_tintbake.py bake CrowdHead_fox_female.toml --force
