@@ -7,6 +7,14 @@ The tools have a home of their own: `sf_racecheck`, `sf_tintbake`, `uv_transfer`
 through `fsftools/deps.py`: the `PYNIFLY` environment variable, a development checkout, or the
 PyNifly extension installed in Blender. esplib comes from pip.
 
+- **Clearer furrifier messages.** A run starts with a large banner saying when and what kind of
+  run it is. Problems are all `WARNING` lines; one starting `Load order issue:` means another mod
+  changed a record the furrifier needed, so it was left alone. Scars dropped because a race TOML
+  has no `[scars]` are reported apart from scars its folder has no texture for. A design that
+  isn't used says why: no such NPC, or a winning record that isn't human.
+- **`sf_racecheck`: four findings are information, not warnings:** vanilla's own mismatched body
+  and morph pairing, some morph keys with no displacement, source art beside the face textures,
+  and a material vanilla's nif names that isn't in the base game's database.
 - **NPCs keep their jewelry, in the race's own pieces.** A race TOML's `jewelry_prefix`
   (`"FSFCanine"`) names its jewelry set: a vanilla piece an NPC wears is swapped for the piece
   named like a fitted hair (`Human_Female_Jewelry_Hoops_F` -> `FSFCanine_Female_Jewelry_Hoops_F`).
@@ -108,8 +116,8 @@ PyNifly extension installed in Blender. esplib comes from pip.
   `ears_fixed`, `verbose` (true or false) and `out`, `assets`, `log` (paths, relative to the scheme).
   A flag on the command line wins, and each switch has a `--no-` form to turn off one `[run]`
   turns on (`--no-facegen`).
-- **A run ends with one line saying how it went:** `Done: no warnings.`, or how many WARNING and
-  ISSUE lines there were, or how many NPCs weren't written (listed as `NOT WRITTEN:` with the
+- **A run ends with one line saying how it went:** `Done: no warnings.`, or how many WARNING
+  lines there were, or how many NPCs weren't written (listed as `NOT WRITTEN:` with the
   reason, the first 20 of them). The families, quest copies,
   children and sample NPCs go to the `--log` file, and to the screen with `--verbose`.
 - **The crowd manifests a race TOML names are checked, and a sex may have several.** A manifest

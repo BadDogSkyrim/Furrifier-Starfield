@@ -125,12 +125,31 @@ def parse_args(argv=None):
     return args
 
 
+def banner(args) -> str:
+    """A big, unmissable start-of-run marker: scrolling back through a console full of earlier
+    runs, this is where this one begins."""
+    import datetime
+    if args.hair_only:
+        what = 'hair fit only'
+    elif args.show:
+        what = f"show {', '.join(args.show)} (dry run)"
+    else:
+        what = 'dry run' if args.dry_run else 'full run'
+        if args.only:
+            what += f", only {', '.join(args.only)}"
+    bar = '#' * 72
+    return (f"\n\n{bar}\n{bar}\n##\n##   SF FURRIFIER   {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n"
+            f"##   {what}\n##\n{bar}\n{bar}\n\n")
+
+
 def main():
     args = parse_args()
     if args.log:
         from fsftools import tee
         tee.start(args.log)
         args.logging = True
+    args.banner = banner(args)
+    print(args.banner, end='')
     try:
         with report.counting() as counted:
             code = run(args)
@@ -216,6 +235,7 @@ def load_config(args) -> Run:
     if args.log and not getattr(args, 'logging', False):
         from fsftools import tee
         tee.start(args.log)                # from [run]: the lines above are only on the terminal
+        tee.write_log_only(getattr(args, 'banner', ''))
     r.out_dir, r.out_name = resolve_out(args.out, data_dir)
     print(f"Scheme: {args.scheme}")
     print(f"Output: {r.out_dir / r.out_name}")
@@ -353,8 +373,7 @@ def plan_all(r: Run):
             continue
         r.changes.append(planned.change)
 
-    for name in sorted(set(scheme.npcs) - set(people)):
-        print(f"  WARNING: [npcs.{name}] names no NPC in the load order")
+    report_unmatched_designs(r, sorted(set(scheme.npcs) - set(people)))
     if design_problems:
         raise FurrifyError("the scheme's [npcs] designs have mistakes:\n  "
                            + '\n  '.join(line.replace('\n', '\n  ') for line in design_problems))
@@ -409,14 +428,48 @@ def report_plan(r: Run):
         print("# end of --show")
 
 
+def report_unmatched_designs(r: Run, names):
+    """WARNING for each [npcs.X] design the furrifier has no NPC for, saying why: no such NPC, or
+    its winning record is one the furrifier doesn't change (another mod made it non-human, say)."""
+    if not names:
+        return
+    from fsftools.load_order import winning_records
+    wanted = set(names)
+    found = {rec.editor_id: rec for rec in winning_records(r.plugins, 'NPC_', r.order)
+             if rec.editor_id in wanted}
+    for name in names:
+        rec = found.get(name)
+        if rec is None:
+            print(f"  WARNING: [npcs.{name}] names no NPC in the load order")
+            continue
+        race = r.plugins.resolve_reference(rec, 'RNAM')
+        race_edid = race.editor_id if race is not None else 'no race'
+        plugin = rec.plugin.file_path.name if rec.plugin is not None else '?'
+        if race_edid in ('HumanRace', 'ChildRace', 'HumanCrowdRace'):
+            why = "the furrifier skips it (a crowd NPC, or a skip rule in builtin.toml)"
+        else:
+            why = f"its winning record ({plugin}) is {race_edid}, not a human NPC"
+        print(f"  WARNING: [npcs.{name}]: {why}, so the design isn't used")
+
+
 def report_scars(changes):
     """INFO: the NPCs' scars their race's [scars] folder has no texture for, by key: dropped, or
     the race's fallback in their place."""
     from collections import Counter
+    unset = [c for c in changes if c.no_scars_folder and c.dropped_scars]
+    if unset:
+        # Not a missing texture: the race doesn't name a scar folder, so every scar goes.
+        keys = Counter(key for c in unset for key, _ in c.dropped_scars)
+        races = sorted({c.new_race_edid for c in unset})
+        print(f"  INFO: {sum(keys.values())} scars dropped, their race has no [scars] in its race "
+              f"TOML ({', '.join(races)}): "
+              + ', '.join(f'{k} ({n})' for k, n in sorted(keys.items())))
+    changes = [c for c in changes if not c.no_scars_folder]
     dropped = Counter(key for c in changes for key, instead in c.dropped_scars if instead is None)
     replaced = Counter((key, instead) for c in changes for key, instead in c.dropped_scars if instead)
     if dropped:
-        print(f"  INFO: {sum(dropped.values())} scars dropped, their race has no texture for them: "
+        print(f"  INFO: {sum(dropped.values())} scars dropped, their race's [scars] folder has no "
+              f"texture for them: "
               + ', '.join(f'{k} ({n})' for k, n in sorted(dropped.items())))
     if replaced:
         print(f"  INFO: {sum(replaced.values())} scars replaced by their race's fallback: "
@@ -501,12 +554,12 @@ def write(r: Run) -> int:
           f"(skin {piece_counts.get('skin', 0)}, other {piece_counts.get('other', 0)}). "
           f"Rerun after adding or reordering mods that change outfits.")
     for line in piece_notes:
-        print(f"  ISSUE: {line}")
+        print(f"  WARNING: {line}")
 
     if crowds and crowds.races:
         print(f"\nCrowds: {crowd_counts}")
         for line in crowd_notes:
-            print(f"  ISSUE: {line}")
+            print(f"  WARNING: {line}")
         if skeleton:
             print(f"Crowd skeleton: {len(skeleton)} files under {out_dir}")
         else:

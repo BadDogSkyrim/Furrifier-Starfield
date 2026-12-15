@@ -636,7 +636,7 @@ class CrowdBuilder:
         mixes = {}
         for outfit, head, hair in crowd_outfits(self.plugins, self.order):
             if Path(outfit.plugin.file_path).name.lower() != self.masters[0].lower():
-                self.notes.append(f"{outfit.editor_id}: winning override is in {outfit.plugin.file_path.name}; "
+                self.notes.append(f"Load order issue: {outfit.editor_id}: winning override is in {outfit.plugin.file_path.name}; "
                                   f"FormID remapping isn't built yet, so it stays human")
                 continue
             head_ref = int(head.form_id.value)
@@ -683,7 +683,7 @@ class CrowdBuilder:
         FormIDs remapped, which isn't built yet."""
         if Path(rec.plugin.file_path).name.lower() == self.masters[0].lower():
             return True
-        self.notes.append(f"{rec.editor_id}: winning override is in {rec.plugin.file_path.name}; FormID "
+        self.notes.append(f"Load order issue: {rec.editor_id}: winning override is in {rec.plugin.file_path.name}; FormID "
                           f"remapping isn't built yet, so furry crowds wear it unfitted")
         return False
 

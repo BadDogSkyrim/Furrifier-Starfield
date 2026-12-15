@@ -1,12 +1,12 @@
 """The end of a run: one line saying how it went, and where the long listings go.
 
-counting() counts the WARNING and ISSUE lines printed while it's on, so the last line can say how
+counting() counts the WARNING lines printed while it's on, so the last line can say how
 many there were. detail() prints a long listing (families, samples) to the terminal only with
 --verbose; with --log it always reaches the log file."""
 import contextlib
 import sys
 
-FLAGS = ('WARNING', 'ISSUE:')
+FLAGS = ('WARNING',)
 
 
 class _Counting:
@@ -67,7 +67,7 @@ def summary(code: int, warnings: int, refused: int) -> str:
     """The run's last line."""
     if refused:
         return (f"Done, but {refused} NPCs were not written: see the NOT WRITTEN lines"
-                + (f", and {warnings} warnings (WARNING and ISSUE lines)." if warnings else "."))
+                + (f", and {warnings} warnings (WARNING lines)." if warnings else "."))
     if warnings:
-        return f"Done, with {warnings} warnings: see the WARNING and ISSUE lines above."
+        return f"Done, with {warnings} warnings: see the WARNING lines above."
     return 'Done: no warnings.'

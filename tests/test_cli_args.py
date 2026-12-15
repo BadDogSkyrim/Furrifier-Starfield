@@ -119,5 +119,28 @@ def test_warning_lines_are_counted(capsys):
     with report.counting() as c:
         print('  WARNING: a')
         print('fine')
-        print('  ISSUE: b\n  WARNING: c')
+        print('  WARNING: Load order issue: b\n  WARNING: c')
     assert c.warnings == 3
+
+
+def test_there_is_one_word_for_a_warning():
+    """WARNING everywhere: no ISSUE lines, and the summary names only WARNING (Bad Dog, 12-14:
+    'Done, with 1 warnings' when the one was an ISSUE line he didn't find)."""
+    from fsftools import report
+    assert report.FLAGS == ('WARNING',)
+    assert 'ISSUE' not in report.summary(0, 1, 0) + report.summary(0, 1, 2)
+    src = (ROOT / 'sf_furrify.py').read_text(encoding='utf-8')
+    assert 'ISSUE:' not in src
+
+
+def test_banner_says_what_kind_of_run():
+    """The start-of-run banner: unmissable when scrolling back, and says what this run is."""
+    from sf_furrify import banner
+    for argv, want in ((([]), 'full run'),
+                       (['--dry-run'], 'dry run'),
+                       (['--only', 'Sarah*'], 'full run, only Sarah*'),
+                       (['--show', 'SarahMorgan'], 'show SarahMorgan (dry run)'),
+                       (['--hair-only'], 'hair fit only')):
+        text = banner(parse_args(argv))
+        assert 'SF FURRIFIER' in text and '#' * 72 in text
+        assert f"##   {want}\n" in text, (argv, text)

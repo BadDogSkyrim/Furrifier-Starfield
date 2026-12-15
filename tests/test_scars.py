@@ -108,7 +108,11 @@ def test_a_race_without_scars_drops_them(scar_data):
     tmp, data = scar_data
     npcs, log = furrify(data, RACES, tmp / 'none.esm', EZEKIEL)
     assert scars(npcs[EZEKIEL]) == []
-    assert re.search(r'INFO.*scar', log), log
+    # Says why: the race has no [scars] at all -- not that its folder lacks the texture, which
+    # sent Bad Dog looking for textures he had made (12-14).
+    line = next((x for x in log.splitlines() if 'INFO' in x and 'scar' in x), '')
+    assert re.search(r'no \[scars\].*FSF\w*Race.*Burn_EzekielRightCheek', line), log
+    assert 'no texture' not in line, line
 
 
 def test_a_fallback_the_folder_lacks_is_a_problem(scar_data):

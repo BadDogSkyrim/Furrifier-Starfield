@@ -101,8 +101,10 @@ usually the deployed copy in Data, so absolute paths are safer. What finds the s
 
 ## The end of a run
 
-The last line says how it went: `Done: no warnings.`, or how many WARNING and ISSUE lines there
-were, or how many NPCs weren't written (each listed as `NOT WRITTEN:` with its reason). A mistake
+The last line says how it went: `Done: no warnings.`, or how many WARNING lines there were, or
+how many NPCs weren't written (each listed as `NOT WRITTEN:` with its reason). A WARNING that
+starts `Load order issue:` means another mod changed a record the furrifier needed to change: it
+left that record alone, and the line says what that costs. A mistake
 in the files is one `ERROR:` line instead, and exit code 2; `--verbose` adds the traceback. The
 long listings (families, quest copies, children, sample NPCs) go to the log file, and to the
 screen with `--verbose`.

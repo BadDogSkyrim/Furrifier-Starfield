@@ -50,6 +50,7 @@ class NpcChange:
     designed: List[str] = field(default_factory=list)        # the keys its scheme design set
     # (key, the race's fallback key or None) for each of its scars the race's [scars] folder lacks
     dropped_scars: List[Tuple[str, Optional[str]]] = field(default_factory=list)
+    no_scars_folder: bool = False        # dropped because its race has no [scars] at all
     # (vanilla piece, None or why its copy can't be worn) for each jewelry piece with no copy it can wear
     dropped_jewelry: List[Tuple[str, Optional[str]]] = field(default_factory=list)
 
@@ -421,6 +422,7 @@ def _plan_scars(change, appearance, designed, problems):
     own = npc_scars(change.source)
     if folder is None:
         change.dropped_scars += [(t.option, None) for t in own]
+        change.no_scars_folder = True
         return
     if designed is not None:
         if designed.option == 'none':

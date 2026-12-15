@@ -277,7 +277,7 @@ def incapacitation_override(plugins, strings_for):
     if perk is None:
         return None, f"{INCAPACITATE} isn't in the load order"
     if Path(perk.plugin.file_path).name.lower() != VANILLA.lower():
-        return None, (f"{INCAPACITATE} is changed by {Path(perk.plugin.file_path).name}: left alone, so "
+        return None, (f"Load order issue: {INCAPACITATE} is changed by {Path(perk.plugin.file_path).name}: left alone, so "
                       f"furry children can be incapacitated. Its Target conditions want "
                       f"HasKeyword {CHILD_KEYWORD} != 1 beside GetIsRace ChildRace != 1.")
     child = int(plugins.get_record_by_edid('RACE', CHILD_RACE).form_id.value)

@@ -264,6 +264,21 @@ def test_every_mistake_is_reported_with_the_choices(world):
         assert says in log, (says, log[-3000:])
 
 
+def test_a_design_for_an_npc_that_is_not_human_says_what_it_is(world):
+    """A design naming an NPC whose winning record isn't human says so, naming the plugin and the
+    race -- not that the NPC doesn't exist. Bad Dog's FSF_trial.esp made Companion_SamCoe a wolf,
+    and the warning sent him looking for a vanilla EditorID that was there all along (12-14)."""
+    robot = 'COM_Quest_SamCoe_Q01_Dumas_AutopilotAI'      # vanilla, AutopilotRace
+    extra = f'\n[npcs.{robot}]\neye_color = "Grey"\n\n[npcs.FSFTest_NoSuchNPC]\neye_color = "Grey"\n'
+    code, _, log = furrify(world, 'nothuman', scheme_with(world[0], 'nothuman.toml', extra),
+                           '--dry-run', npcs=[SAM])
+    assert code == 0, log
+    line = next((x for x in log.splitlines() if robot in x), '')
+    assert all(s in line for s in ('Starfield.esm', 'AutopilotRace', 'not a human NPC')), log[-3000:]
+    assert 'names no NPC' not in line, line
+    assert '[npcs.FSFTest_NoSuchNPC] names no NPC in the load order' in log, log[-3000:]
+
+
 # --- --show ------------------------------------------------------------------------------------
 
 def test_show_prints_a_design_that_reproduces_the_roll(world, plain):

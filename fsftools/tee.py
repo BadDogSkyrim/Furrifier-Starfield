@@ -32,6 +32,14 @@ class Tee:
         return getattr(self.terminal, name)
 
 
+def write_log_only(text):
+    """Write `text` to the log file but not the terminal: for a line the terminal already has,
+    printed before the log started."""
+    stream = sys.stdout
+    if isinstance(stream, Tee) and not stream.log.closed:
+        stream.log.write(text)
+
+
 def start(path) -> Path:
     """Log this run to `path` (replaced if it exists), headed by the command line and the time."""
     path = Path(path)
