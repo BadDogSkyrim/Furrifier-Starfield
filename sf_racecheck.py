@@ -296,7 +296,7 @@ def check_morphs(rep, data, mrph, declared_names, head_verts, composed_names=Non
         # empty keys among real ones render fine -- 246 of vanilla's 1,194 morph files have them,
         # and the fox heads ship 2 -- they just don't move anything when the game drives them.
         if empty:
-            rep.warn('morphs',
+            rep.info('morphs',
                      f"{label}: {len(empty)} of {len(m.morph_names)} morph keys have no "
                      f"vertex displacement",
                      [', '.join(empty[:8]) + (f" (+{len(empty) - 8} more)" if len(empty) > 8
@@ -935,7 +935,7 @@ def check_material(rep, data, mat_rel, own_root, seen, user=None, nif=None):
             rep.info('materials', f"{mat_rel}: compiled into materialsbeta.cdb")
         elif nif and vanilla_nifs_naming(data, mat_rel, nif):
             vanilla = vanilla_nifs_naming(data, mat_rel, nif)
-            rep.warn('materials', f"{mat_rel}: not in the base game's materialsbeta.cdb, but vanilla's nif "
+            rep.info('materials', f"{mat_rel}: not in the base game's materialsbeta.cdb, but vanilla's nif "
                                   f"names it too",
                      [f"vanilla: {v}" for v in vanilla] +
                      ["It's probably in a DLC or creation's own database, which this tool doesn't "
@@ -1523,7 +1523,7 @@ def check_body_morph(rep, data, who, label, mrph_rec, model_rel):
             rep.info('body', f"{who}: {label} morph has {m.num_vertices} verts "
                              f"(model count unknown)")
         elif m.num_vertices != verts and is_vanilla_human(model_rel) and is_vanilla_human(d):
-            rep.warn('body', f"{who}: {label} morph has {m.num_vertices} verts, the model "
+            rep.info('body', f"{who}: {label} morph has {m.num_vertices} verts, the model "
                              f"has {verts}",
                      [d, "Both the model and the morph are vanilla's, paired this way by "
                          "Bethesda; nothing for this mod to fix."])
@@ -1583,7 +1583,7 @@ def check_face_textures(rep, data, race, phenotypes, regions):
     stray = [f for f in list_dir(data, 'textures', fctp)
              if f.lower().endswith(('.png', '.tga', '.jpg'))]
     if stray:
-        rep.warn('face textures', f"{len(stray)} non-DDS file(s) in the FCTP directory",
+        rep.info('face textures', f"{len(stray)} non-DDS file(s) in the FCTP directory",
                  [', '.join(stray[:6]),
                   "Starfield loads DDS only. Harmless as working files; exclude them when "
                   "building the kit."])

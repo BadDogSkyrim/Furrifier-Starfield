@@ -249,7 +249,7 @@ def TEST_SF_RACECHECK_MATERIAL_EXISTS():
                         "each nif using it")
 
     # A mod's copy of a vanilla nif (a fitted hair) naming the material vanilla's nif names: the
-    # material is vanilla's, probably in a DLC database this tool doesn't read. A WARN, naming the
+    # material is vanilla's, probably in a DLC database this tool doesn't read. Only INFO, naming the
     # vanilla nif. The archives are faked: the vanilla nif's name, readable in the unpacked assets.
     dlc = r'\materials\actors\dlc001\human\hair\sfbgs001_short_hair_shared.mat'
     vanilla_nif = r'meshes\actors\dlc001\human\mesh\hairs\back_buzz\back_buzz_f.nif'
@@ -264,7 +264,7 @@ def TEST_SF_RACECHECK_MATERIAL_EXISTS():
             return rep.findings
 
         found = check(r'Actors\fsfcanine\Hair\Female\Back_Buzz_F.nif')
-        assert TT.is_eq([lv for lv, *_ in found], [sf_racecheck.WARN], "vanilla's material: a WARN")
+        assert TT.is_eq([lv for lv, *_ in found], [sf_racecheck.INFO], "vanilla's material: only INFO")
         assert TT.is_eq(any(vanilla_nif in line for line in found[0][3]), True, "naming the vanilla nif")
         assert TT.is_eq([lv for lv, *_ in check(r'Actors\fsfcanine\Hair\Female\Other_F.nif')],
                         [sf_racecheck.FAIL], "no vanilla nif of that name: still a FAIL")
@@ -375,7 +375,7 @@ def TEST_SF_RACECHECK_VANILLA_MISMATCH():
 
             assert TT.is_eq(morph_check('Actors\\Human\\Mesh\\Naked_Body\\Naked_M_1st.nif',
                                         'Meshes\\Morphs\\Human\\Male\\Chargen\\Body'),
-                            [R.WARN], "vanilla model + vanilla morph is a WARN")
+                            [R.INFO], "vanilla model + vanilla morph is only INFO")
             assert TT.is_eq(morph_check('Actors\\RC\\Mesh\\Body_M.nif',
                                         'Meshes\\Morphs\\Human\\Male\\Chargen\\Body'),
                             [R.FAIL], "own model + vanilla morph is a FAIL")
@@ -1361,7 +1361,7 @@ def TEST_SF_RACECHECK_PART_MORPHS():
             f"the face's zero-record morph.dat says it crashes the CK: {r.findings}"
 
         # A face with SOME empty keys renders: the fox heads ship 2 empty squint keys and are
-        # visible. Only a zero-record file was ever proven fatal. Warn, naming the keys.
+        # visible. Only a zero-record file was ever proven fatal. INFO, naming the keys.
         face = p.new_record('MRPH', 'RCFacePartialMorph')
         face.add_subrecord('TCMP', b'Meshes\\Morphs\\RC\\chargen\\Partial\0')
         face.add_subrecord('TMPP', b'Meshes\\Morphs\\RC\\performance\\Partial\0')
@@ -1369,9 +1369,10 @@ def TEST_SF_RACECHECK_PART_MORPHS():
         sf_racecheck.check_morphs(r, [d], face, None, None)
         assert TT.is_eq(findings(r, sf_racecheck.FAIL), [],
                         "some empty keys on a face are not a failure")
-        w = str(findings(r, sf_racecheck.WARN))
+        assert TT.is_eq(findings(r, sf_racecheck.WARN), [], "some empty keys are not a warning")
+        w = str(findings(r, sf_racecheck.INFO))
         assert 'lipPress' in w and 'Overweight' in w and 'INVISIBLE' not in w, \
-            f"one warning per file naming the empty keys, without the invisibility claim: {w}"
+            f"one note per file naming the empty keys, without the invisibility claim: {w}"
 
 
 def TEST_SF_RACECHECK_CHARGEN_OPTIONS():
