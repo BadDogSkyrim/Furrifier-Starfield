@@ -183,6 +183,7 @@ class Run:
     kin: object = None
     assigner: object = None
     changes: list = field(default_factory=list)          # NpcChange, one per furrified NPC
+    templated: list = field(default_factory=list)        # EditorIDs of the NPCs left to their templates
     final: dict = field(default_factory=dict)            # EditorID -> the race it ends up with
     class_counts: dict = field(default_factory=dict)
     race_counts: dict = field(default_factory=dict)
@@ -336,7 +337,7 @@ def plan_all(r: Run):
     people, entries = collect_people(r.plugins, r.order, Classifier(r.builtin.rules), r.data_dir)
     r.kin = kin = Kinship(people, r.builtin.kin, scheme)
     r.assigner = assigner = RaceAssigner(scheme, races, kin)
-    no_child_race = set()
+    no_child_race, stay_human = set(), []
     design_problems: list[str] = []
     designs = designs_by_npc(scheme, kin, design_problems)
 
@@ -365,6 +366,7 @@ def plan_all(r: Run):
                 no_child_race.add(planned.adult_race)
             count('HUMAN')
             r.human += 1
+            stay_human.append(npc)
             continue
         count(planned.race)
         if planned.skipped == 'no_config':
@@ -377,7 +379,27 @@ def plan_all(r: Run):
     if design_problems:
         raise FurrifyError("the scheme's [npcs] designs have mistakes:\n  "
                            + '\n  '.join(line.replace('\n', '\n  ') for line in design_problems))
+    leave_to_templates(r, set(designs) | set(scheme.npc_assignments), stay_human)
     r.plan_seconds = time.time() - t1
+
+
+def leave_to_templates(r: Run, own_look: set, stay_human: list):
+    """Take the NPCs whose look comes from a furrified template out of the changes: the game ignores
+    their own (npc_templates). The same goes for those the odds left human (stay_human, NPC records):
+    what they rolled isn't what they'll be, so they aren't counted as human."""
+    from fsftools.npc_templates import template_users
+    groups = {**{child: f'child:{child}' for child in r.kin.parent}, **r.kin.group_of}
+    humans = {npc.editor_id for npc in stay_human}
+    users = template_users([c.source for c in r.changes] + stay_human, r.plugins, own_look, humans,
+                           bool(r.crowds), groups)
+    r.templated = sorted(users)
+    for c in r.changes:
+        if c.npc_editorid in users:
+            r.race_counts[c.new_race_edid] -= 1
+    r.changes = [c for c in r.changes if c.npc_editorid not in users]
+    if users & humans:
+        r.race_counts['HUMAN'] -= len(users & humans)
+        r.human -= len(users & humans)
 
 
 def report_plan(r: Run):
@@ -400,6 +422,8 @@ def report_plan(r: Run):
             print(f"  {c.npc_editorid} designed: {', '.join(c.designed)}")
 
     print(f"\n{len(r.changes)} individual NPCs to furrify")
+    if r.templated:
+        print(f"{len(r.templated)} more take their look from a template, and are left to it")
     if r.crowds:
         print(f"Crowd shares: {r.crowds.shares or 'none'}; heads per race and breed: "
               f"{ {race: {b: len(p) for b, p in plan.heads.items()} for race, plan in r.crowds.races.items()} }")
@@ -416,11 +440,15 @@ def report_plan(r: Run):
 
     if args.show:
         from fsftools.npc_design import show
+        from fsftools.npc_templates import uses_template
         shown = [c for c in r.changes if matches(c.npc_editorid, args.show)]
         kids = {c.child_race_editorid for c in races.values() if c.child_race_editorid}
         print("\n# --show: paste into the scheme, delete what you're happy with, edit the rest")
         for c in shown:
             own = scheme.npcs.get(c.npc_editorid)
+            if own is None and uses_template(c.source):
+                print(f"# {c.npc_editorid} takes its look from a template, and a full run "
+                      f"leaves it to that. A design like this one gives it a look of its own:")
             print(show(c, races, child=c.new_race_edid in kids,
                        pinned=c.npc_editorid in scheme.npc_assignments and not (own and own.race)))
         for name in sorted(g for g in args.show if not any(matches(c.npc_editorid, [g]) for c in shown)):

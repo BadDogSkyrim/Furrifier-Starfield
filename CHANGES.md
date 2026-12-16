@@ -12,6 +12,12 @@ PyNifly extension installed in Blender. esplib comes from pip.
   changed a record the furrifier needed, so it was left alone. Scars dropped because a race TOML
   has no `[scars]` are reported apart from scars its folder has no texture for. A design that
   isn't used says why: no such NPC, or a winning record that isn't human.
+- **Generic NPCs vary again.** Many NPCs take their race, sex and face from a template, usually a
+  list of faces, and their own record holds only a placeholder. The furrifier gave each of them the
+  placeholder's look, so all 14 hireable specialists were women with the same hair. They're now left
+  to their template when everyone it leads to is furrified, and the output plugin is much smaller.
+  An NPC you design or pin in the scheme still gets its own look, and so does a family member or
+  child whose template is an unrelated face.
 - **Records whose reflection data can't be carried over are refused.** Some Starfield subrecords
   (`REFL` and the like) hold references that can't be renumbered. Vanilla records with them copy as
   before. One from another plugin, such as Shattered Space's Redeemed spacesuits, used to be copied

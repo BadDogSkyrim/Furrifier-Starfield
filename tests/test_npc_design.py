@@ -211,15 +211,17 @@ def test_sarah_gets_what_her_design_names(designed, world):
 
 
 def test_a_copy_wears_its_copys_design(designed, plain, world):
-    """The Lodge Sam's design reaches companion Sam: no beard, grey eyes; the rest as rolled."""
+    """The Lodge Sam's design reaches companion Sam: no beard, grey eyes; the rest as rolled. Undesigned,
+    the Lodge one is left to his template, which is companion Sam."""
     plugin, npcs, _ = designed
     base_plugin, base = plain
+    assert LODGE_SAM not in base
+    before = part_names(base_plugin, base[SAM], world)
     for who in (SAM, LODGE_SAM):
         assert strings(npcs[who], 'ECOL') == ['Grey'], who
-        before = {p for p in part_names(base_plugin, base[who], world)}
         after = part_names(plugin, npcs[who], world)
         assert after < before and all('Ruff' in p for p in before - after), (who, before - after)
-        assert subs(npcs[who], skip={'PNAM', 'FHCL', 'ECOL'}) == subs(base[who], skip={'PNAM', 'FHCL', 'ECOL'})
+    assert subs(npcs[SAM], skip={'PNAM', 'FHCL', 'ECOL'}) == subs(base[SAM], skip={'PNAM', 'FHCL', 'ECOL'})
 
 
 def test_a_child_takes_tone_and_hair_colour_and_nothing_else_changes(designed, plain):

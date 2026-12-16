@@ -17,6 +17,7 @@ GROUPS = {
     'FACT', 'KYWD',  # NPC classification
     'GBFM',          # crowd regions
     'BMMO',          # biome markers: wildlife templates take their traits from one
+    'LVLN',          # leveled lists of NPCs: many take their look from one (npc_templates)
     'PERK',          # Skill_Incapacitation, which must spare furry children (child_race)
 }
 
