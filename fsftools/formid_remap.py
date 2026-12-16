@@ -161,10 +161,27 @@ def _remap_counted(data: bytes, remapper, source) -> bytes:
     return bytes(new)
 
 
+def _check_reflection(sig, remapper, source):
+    """Reflection data (REFL and the like) holds FormIDs as plain numbers at any offset, so it can't
+    be rewritten. It's right as it stands if every file it could name has the same number in the
+    output; otherwise ValueError. esplib's Plugin.copy_record has the same rule."""
+    files = list(enumerate(source.header.masters)) + [(None, _name(source))]
+    values = [(name, source.encode_form_id(at, 0x800)) for at, name in files]
+    if source.own_kind() != 'full':     # some number their own records as a full plugin would
+        values.append((_name(source), source.full_master_count() << 24 | 0x800))
+    moved = sorted({name for name, value in values if remapper.remap(value, source) != value})
+    if moved:
+        raise ValueError(f"{sig} holds reflection data, whose references can't be rewritten, and "
+                         f"{', '.join(moved)} has a different number in our plugin")
+
+
 def _remap_sub(sub, remapper, source, record_sig='NPC_'):
     """The subrecord's new bytes, or None if it holds no references."""
     fields, no_refs = _TABLES[record_sig]
     data = bytes(sub.data)
+    if data[:4] == b'BETH':
+        _check_reflection(sub.signature, remapper, source)
+        return None
     if sub.signature == 'VMAD':
         return _remap_vmad(data, remapper, source, record_sig)
     if sub.signature == 'OBTS':

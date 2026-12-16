@@ -12,6 +12,10 @@ PyNifly extension installed in Blender. esplib comes from pip.
   changed a record the furrifier needed, so it was left alone. Scars dropped because a race TOML
   has no `[scars]` are reported apart from scars its folder has no texture for. A design that
   isn't used says why: no such NPC, or a winning record that isn't human.
+- **Records whose reflection data can't be carried over are refused.** Some Starfield subrecords
+  (`REFL` and the like) hold references that can't be renumbered. Vanilla records with them copy as
+  before. One from another plugin, such as Shattered Space's Redeemed spacesuits, used to be copied
+  with references pointing at the wrong file; now it's an error naming the plugin.
 - **`sf_racecheck`: four findings are information, not warnings:** vanilla's own mismatched body
   and morph pairing, some morph keys with no displacement, source art beside the face textures,
   and a material vanilla's nif names that isn't in the base game's database.

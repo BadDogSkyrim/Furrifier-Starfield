@@ -236,6 +236,22 @@ def test_a_reference_in_a_subrecord_we_do_not_know_stops_that_npc():
         remap_npc(npc, r)
 
 
+def test_reflection_data_is_copied_only_if_its_files_keep_their_numbers():
+    """REFL and the like hold FormIDs at any offset, with nothing marking them (here an odd one, which
+    the every-fourth-byte check walks past). Vanilla's are right anywhere; Shattered Space's Redeemed
+    suits (DLC 01 in their own file, 02 in ours) were copied pointing at FSF.esm's records."""
+    from esplib.record import SubRecord
+    from fsftools.formid_remap import _remap_sub
+
+    def refl(value):
+        return SubRecord('REFL', b'BETH\x08\0\0\0\x04\0\0\0\x02\0\0\0OBJT\x05\0\0\0\x09'
+                         + struct.pack('<I', value))
+    assert _remap_sub(refl(0x0014A9E2), remapper(), VANILLA, 'ARMO') is None
+    assert _remap_sub(refl(0x01000A23), remapper(), FSF, 'ARMO') is None, 'FSF.esm is 01 in both'
+    with pytest.raises(ValueError, match='REFL.*reflection.*SFBGS00D'):
+        _remap_sub(refl(0x01000801), remapper(), DLC, 'ARMO')
+
+
 def test_a_wrong_sized_field_stops_that_npc():
     r = remapper_for(VANILLA, FSF, DLC)
     npc = FakeNpc(DLC, 0x01000A00, [FakeSub('CNTO', b'\0' * 7)])
