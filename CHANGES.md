@@ -7,6 +7,11 @@ The tools have a home of their own: `sf_racecheck`, `sf_tintbake`, `uv_transfer`
 through `fsftools/deps.py`: the `PYNIFLY` environment variable, a development checkout, or the
 PyNifly extension installed in Blender. esplib comes from pip.
 
+- **`sf_racecheck` finds meshes that replace vanilla ones.** A nif made from a vanilla one and
+  exported without a `mesh_path` of its own writes its `.mesh` over vanilla's name, and the human
+  item changes shape with it. The check looks at every loose `.mesh` in Data, and says what changed,
+  which mod it came from (with Vortex), which nifs use it, or that none does and it can be deleted.
+  Give `--data` a folder of unpacked vanilla assets to compare with.
 - **Clearer furrifier messages.** A run starts with a large banner saying when and what kind of
   run it is. Problems are all `WARNING` lines; one starting `Load order issue:` means another mod
   changed a record the furrifier needed, so it was left alone. Scars dropped because a race TOML

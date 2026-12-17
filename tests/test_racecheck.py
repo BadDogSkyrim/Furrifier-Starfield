@@ -1479,3 +1479,121 @@ def TEST_SF_RACECHECK_PHENOTYPE_MAPS():
         assert 'male_fox_md1' not in text, "a complete phenotype isn't listed"
         assert TT.is_eq([m for lv, _a, m, _d in rep.findings if lv == sf_racecheck.FAIL], [],
                         "the default phenotype is complete, so nothing fails")
+
+
+@TT.requires_assets('SF')
+def TEST_SF_RACECHECK_VANILLA_MESHES_REPLACED():
+    """sf_racecheck lists loose .mesh files that sit at a vanilla path with other contents.
+
+    Found 2026-12-16: helmets made from vanilla ones and exported without a mesh_path of their own
+    wrote their reshaped .mesh over vanilla's name, so the human UC pilot, Va'ruun and Mercury
+    helmets took the furry shape. It says what changed, which mod nif still uses the mesh (or that
+    none does, so it's a leftover), and which vanilla nif loads it. A re-exported copy that's the
+    same but for its bytes does no harm and isn't a warning."""
+    import json
+    import shutil
+    import struct
+    import tempfile
+    import numpy as np
+    import sf_racecheck as R
+    from fsftools import vanilla_meshes as VM
+    from fsftools.facegen import _mesh_layout
+    from fsftools.hair_fit import mesh_arrays, write_mesh
+
+    crowd = os.path.join(FIXTURES, 'crowd_head_af_md1.nif')
+    lod0, lod1, _same, lod3 = NifFile(crowd).shapes[0].mesh_paths()
+
+    def rel(name):
+        return os.path.join('geometries', *name.split('\\')) + '.mesh'
+
+    def vanilla(name):
+        with open(os.path.join(TT.SF_ASSETS, rel(name)), 'rb') as f:
+            return f.read()
+
+    def section(data, name):
+        at, n = _mesh_layout(data)[name]
+        return slice(at, at + n * 4)
+
+    def rolled(data, name):
+        out = bytearray(data)
+        s = section(data, name)
+        out[s] = np.roll(np.frombuffer(data[s], '<u4'), 7).tobytes()
+        return bytes(out)
+
+    old = vanilla(lod0)
+    _m, pos, _tris = mesh_arrays(old)
+    assert TT.is_eq(VM.changes(old, old), [], "a copy has no changes")
+    assert TT.is_eq(VM.changes(old + b'\0', old), [], "nor does one differing past the geometry")
+    nudged = write_mesh(old, pos + np.array([0.00002, 0, 0]))
+    assert TT.is_eq(VM.changes(nudged, old), [], "a rounding difference isn't a change")
+    moved = write_mesh(old, pos * 0.9)
+    assert TT.is_eq([c.split()[0] for c in VM.changes(moved, old)], ['shape'], "vertices moved")
+    assert TT.is_eq(VM.changes(rolled(old, 'uv1'), old), ['UVs'], "UVs changed")
+    assert TT.is_eq(VM.changes(rolled(old, 'normal'), old), ['normals'], "normals changed")
+    assert TT.is_eq(VM.changes(rolled(old, 'weight'), old), ['bone weights'], "weights changed")
+    s = section(old, 'weight')
+    pairs = np.frombuffer(old[s], '<u2').reshape(-1, 2).copy()
+    pairs[:, 0] = pairs[:, 0].max() - pairs[:, 0]
+    reordered = VM.changes(old[:s.start] + pairs.tobytes() + old[s.stop:], old)
+    assert TT.is_true(len(reordered) == 1 and 'another order' in reordered[0],
+                      f"the same weights on renumbered bones: {reordered}")
+    other = VM.changes(vanilla(lod1), old)
+    assert TT.is_true(len(other) == 1 and 'different mesh' in other[0], f"another mesh: {other}")
+
+    def put(root, path, data):
+        path = os.path.join(root, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'wb') as f:
+            f.write(data)
+
+    def fake_ba2(path, names):
+        table = b''.join(struct.pack('<H', len(n)) + n.encode() for n in names)
+        with open(path, 'wb') as f:
+            f.write(struct.pack('<4sI4sIQ', b'BTDX', 2, b'GNRL', len(names), 24) + table)
+
+    with tempfile.TemporaryDirectory() as d:
+        data, assets = os.path.join(d, 'Data'), os.path.join(d, 'Assets')
+        for n in (lod0, lod1, lod3):
+            put(assets, rel(n), vanilla(n))
+        os.makedirs(os.path.join(assets, 'meshes', 'actors'))
+        shutil.copyfile(crowd, os.path.join(assets, 'meshes', 'actors', 'human_head.nif'))
+        put(data, rel(lod0), moved)
+        put(data, rel(lod1), vanilla(lod1) + b'\0')
+        put(data, rel('FSF\\Mine'), moved)
+        put(data, rel('11111111111111111111\\22222222222222222222'), moved)
+        fake_ba2(os.path.join(data, 'Starfield - Meshes01.ba2'),
+                 [rel(n).replace(os.sep, '/') for n in (lod0, lod1, lod3)])
+        fake_ba2(os.path.join(data, 'SomeMod - Main.ba2'),
+                 ['geometries/11111111111111111111/22222222222222222222.mesh'])
+        with open(os.path.join(data, 'vortex.deployment.json'), 'w') as f:
+            json.dump({'files': [{'relPath': rel(lod0).replace(os.sep, '\\'), 'source': 'MyMod'}]}, f)
+
+        def run(folders):
+            rep = R.Report()
+            R.check_vanilla_meshes(rep, folders)
+            return rep, [(m, '\n'.join(dt)) for lv, _a, m, dt in rep.findings if lv == R.WARN]
+
+        rep, warns = run([data, assets])
+        assert TT.is_eq(len(warns), 1, f"one warning: {warns}")
+        msg, detail = warns[0]
+        assert TT.is_true('no loose nif uses' in msg and msg.startswith('1 '), f"a leftover: {msg}")
+        assert TT.is_true(lod0 in detail and 'shape' in detail and 'MyMod' in detail
+                          and 'human_head.nif' in detail, f"what, whose and who loads it: {detail}")
+        assert TT.is_true(lod1 not in detail and '2222' not in detail and 'Mine' not in detail,
+                          f"only the changed vanilla mesh: {detail}")
+        assert TT.is_eq(sum('unchanged' in m for lv, _a, m, _d in rep.findings if lv == R.INFO), 1,
+                        "the harmless copy is a note")
+
+        put(data, os.path.join('meshes', 'clothes', 'fox_head.nif'), open(crowd, 'rb').read())
+        _rep, warns = run([data, assets])
+        assert TT.is_true(len(warns) == 1 and 'your nifs use' in warns[0][0]
+                          and 'fox_head.nif' in warns[0][1], f"still in use, and by what: {warns}")
+
+        _rep, warns = run([data])
+        assert TT.is_true(len(warns) == 1 and warns[0][0].startswith('2 ')
+                          and 'unpacked' in warns[0][1], f"nothing to compare with: {warns}")
+
+        for n in (lod0, lod1):
+            os.remove(os.path.join(data, rel(n)))
+        rep, warns = run([data, assets])
+        assert TT.is_eq((warns, [lv for lv, *_ in rep.findings]), ([], [R.OK]), "nothing replaced")

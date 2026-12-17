@@ -1092,6 +1092,44 @@ def head_mesh_verts(data, hdpt):
     return model_mesh_verts(data, text(hdpt, 'MODL'))
 
 
+def check_vanilla_meshes(rep, data):
+    """Loose .mesh files in Data that take the place of the game's own, whatever race they're for."""
+    from fsftools.vanilla_meshes import find_replaced
+    area = 'vanilla meshes'
+    replaced = find_replaced(data)
+
+    def lines(r):
+        what = ', '.join(r.changes or ()) if r.changes is not None else 'not compared'
+        out = [r.name + (f": {what}" if what else '') + (f"  [{r.mod}]" if r.mod else '')]
+        for label, nifs in (('used by', r.used_by), ('vanilla nif:', r.vanilla_users)):
+            if nifs:
+                more = f" and {len(nifs) - 3} more" if len(nifs) > 3 else ''
+                out.append(f"    {label} {', '.join(nifs[:3])}{more}")
+        return out
+
+    changed = [r for r in replaced if r.changes != []]
+    for group, msg, advice in (
+            ([r for r in changed if r.used_by], "replace the game's own, and your nifs use them",
+             "Every vanilla nif that names the mesh gets this one too. In Blender, give the object "
+             "a mesh_path of its own, re-export, then delete the old file. Fine if you mean to "
+             "replace the vanilla item."),
+            ([r for r in changed if not r.used_by], "replace the game's own, and no loose nif uses them",
+             "Usually left by an export from before the object had its own mesh_path. Vanilla nifs "
+             "still load it: delete it, unless it's meant to replace the vanilla item.")):
+        if group:
+            detail = [advice]
+            if any(r.changes is None for r in group):
+                detail.append("Add a folder of unpacked vanilla assets to --data to see what changed.")
+            rep.warn(area, f"{len(group)} loose .mesh file(s) {msg}",
+                     detail + [line for r in group for line in lines(r)])
+    same = [r for r in replaced if r.changes == []]
+    if same:
+        rep.info(area, f"{len(same)} loose .mesh file(s) at a vanilla path, unchanged: no harm done",
+                 [line for r in same for line in lines(r)])
+    if not replaced:
+        rep.ok(area, "no loose .mesh file replaces one of the game's own")
+
+
 # --- body checks -----------------------------------------------------------------------------
 
 # ARMA record flags. Vanilla skin addons use these, but not universally -- the frozen-corpse
@@ -2716,6 +2754,7 @@ def run(args, out):
         check_npcs(rep, race, npcs)
     check_record_texture_paths(rep, own_avmds, npcs)
     check_avm_groups(rep, args.data, plugins, own_avmds, official)
+    check_vanilla_meshes(rep, args.data)
 
     if crowd:
         check_crowd_heads(rep, args.data, crowd_head_models(plugins, npcs))

@@ -8,7 +8,7 @@ They ship with FSF (Furry Starfield), and work for any custom race. Well, theore
 | Tool | What it does |
 |---|---|
 | `sf_furrify.py` | Makes the NPC population furry: classifies human NPCs, assigns races by weighted probability, and writes one plugin with the NPC overrides and the crowd outfits and heads. Optionally bakes their FaceGen. |
-| `sf_racecheck.py` | Audits a custom race: records, head parts, morphs, materials, textures, tint groups and crowd heads. Run it first when a race misbehaves. |
+| `sf_racecheck.py` | Audits a custom race: records, head parts, morphs, materials, textures, tint groups and crowd heads. Also lists loose meshes that replace vanilla ones. Run it first when a race misbehaves. |
 | `sf_tintbake.py` | Bakes crowd-head variants. A crowd head has one texture, so the variety chargen gets from skin tones and tint layers is baked into separate textures and heads. |
 | `uv_transfer.py` | Paints part textures (head, eyes, hands...) onto a joined mesh's UV layout, as crowd heads need. Runs inside Blender to make the map, and from the command line to paint. |
 | `sf_texconv.py` | Converts PNG texture sets to DDS the way vanilla stores each kind. |
