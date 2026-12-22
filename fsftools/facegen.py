@@ -174,14 +174,15 @@ def _load_morphs(path: Path) -> Dict[str, MorphKey]:
 
 def find_asset(rel: Path, data_dir: Path, assets: Optional[Path], first: Optional[Path] = None) -> Path:
     """A game file: in `first` (this run's output, not yet deployed), else loose in Data, else in the
-    unpacked vanilla assets (--assets). The Data path when none has it, so reading it raises."""
+    archives (extracted for the run), else in the unpacked vanilla assets (--assets); see
+    game_files. The Data path when none has it, so reading it raises."""
     if first is not None and (Path(first) / rel).exists():
         return Path(first) / rel
     loose = Path(data_dir) / rel
-    if loose.exists() or assets is None:
+    if loose.exists():
         return loose
-    unpacked = Path(assets) / rel
-    return unpacked if unpacked.exists() else loose
+    from fsftools import game_files
+    return game_files.get(data_dir).path(rel, assets=assets)
 
 
 def load_part_source(data_dir: Path, hdpt, plugins, assets: Optional[Path] = None,
@@ -547,7 +548,8 @@ class FaceMaps:
     """A race's FCT masks and phenotype maps, decoded once each and blended per NPC."""
 
     def __init__(self, data_dir: Path, fctp: str, regions: List[str], work_dir: Path):
-        self.folder = Path(data_dir) / 'Textures' / fctp
+        self.data_dir = Path(data_dir)
+        self.folder = Path('Textures') / fctp
         self.regions = list(regions)
         self.work_dir = Path(work_dir)
         self.images: Dict[str, np.ndarray] = {}
@@ -555,14 +557,16 @@ class FaceMaps:
 
     def _read(self, name: str) -> np.ndarray:
         if name not in self.images:
-            source = self.folder / name
+            source = find_asset(self.folder / name, self.data_dir, None)
             if not source.exists():
                 raise FileNotFoundError(source)
             self.images[name] = read_map(source, self.work_dir)
         return self.images[name]
 
     def has_maps(self, phenotype: str) -> bool:
-        return all((self.folder / f'{phenotype}_{s}.dds').exists() for s in ('ao', 'rough', 'normal'))
+        from fsftools import game_files
+        files = game_files.get(self.data_dir)
+        return all(files.exists(self.folder / f'{phenotype}_{s}.dds') for s in ('ao', 'rough', 'normal'))
 
     def region_weights(self, phenotype: str, default: str, morphs: Dict[str, float]) -> Dict[str, np.ndarray]:
         """{phenotype: H x W weight} summing to 1 wherever any mask covers."""

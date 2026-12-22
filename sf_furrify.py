@@ -20,6 +20,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import fsftools
+from fsftools import game_files
 from fsftools.classify import Classifier
 from fsftools.probability import RaceAssigner
 from fsftools.config import load_scheme, load_builtin, load_races
@@ -51,7 +53,8 @@ def resolve_out(out, data_dir: Path):
     return out, DEFAULT_PLUGIN
 
 
-HERE = Path(__file__).resolve().parent
+# builtin.toml ships inside the package, so it's found the same way from the scripts and the exe.
+BUILTIN = Path(fsftools.__file__).resolve().parent / 'builtin.toml'
 # Where a mod ships its furrifier data, under the game's Data folder.
 TOOLS_DATA = Path('FSFTools') / 'furrify'
 
@@ -63,7 +66,7 @@ def parse_args(argv=None):
                "here wins, and --no-<flag> turns one off.")
     p.add_argument('--scheme', type=Path, default=None,
                    help=f'Scheme TOML (probabilities, pins, excludes). Default: Data\\{TOOLS_DATA}\\scheme.toml')
-    p.add_argument('--builtin', type=Path, default=HERE / 'fsftools' / 'builtin.toml',
+    p.add_argument('--builtin', type=Path, default=BUILTIN,
                    help='Classification rules TOML (default: the one shipped with the tools)')
     p.add_argument('--races', type=Path, default=None,
                    help=f'Directory of per-race TOML definitions. Default: Data\\{TOOLS_DATA}\\races')
@@ -101,8 +104,8 @@ def parse_args(argv=None):
                         'order has a fitted copy (--hair makes them), and crowds their outfit\'s hair '
                         'list. Without it or --hair, they get no hair')
     p.add_argument('--assets', type=Path, metavar='DIR',
-                   help='Unpacked vanilla assets, laid out like Data: the FaceGen bake reads vanilla '
-                        'parts (a kept hair) from here when they aren\'t loose in Data')
+                   help='Unpacked vanilla assets, laid out like Data: a fallback for a file that is neither '
+                        'loose in Data nor in its archives')
     p.add_argument('--fit-heads', type=Path, metavar='DIR',
                    help="Stand-in heads for the hair fit, with a fit_heads.toml. Default: fit_heads "
                         "beside the races folder, if it's there")
@@ -138,7 +141,7 @@ def banner(args) -> str:
         if args.only:
             what += f", only {', '.join(args.only)}"
     bar = '#' * 72
-    return (f"\n\n{bar}\n{bar}\n##\n##   SF FURRIFIER   {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n"
+    return (f"\n\n{bar}\n{bar}\n##\n##   SF FURRIFIER {fsftools.__version__}   {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n"
             f"##   {what}\n##\n{bar}\n{bar}\n\n")
 
 
@@ -277,6 +280,8 @@ def load_world(r: Run):
     order = [n for n in order if n.lower() != r.out_name.lower()]
     if r.crowds and r.crowds.races and RETIRED_PLUGIN.lower() in (n.lower() for n in order):
         print(f"  WARNING: {RETIRED_PLUGIN} is in the load order. This plugin replaces it: disable it.")
+    # Assets come from the archives of the plugins the game loads, the active player plugin's too.
+    game_files.use(data_dir, order, assets=args.assets)
     # The player plugins are alternatives; whichever is active must not change the result.
     r.order = order = without_tint_plugins(order, [c.tint_plugin for c in races.values()])
     r.plugins = plugins = load_plugins(data_dir, order, progress=True,

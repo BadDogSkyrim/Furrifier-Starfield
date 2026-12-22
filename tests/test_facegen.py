@@ -119,6 +119,21 @@ def test_a_layer_only_in_the_unpacked_assets_is_found():
     assert face.shape[-1] == 3
 
 
+def test_a_layer_only_in_the_archives_is_found():
+    """The same scalp mask with no --assets: read from vanilla's BA2, it paints the same face. The
+    archive holds it as R8_UNORM, one channel; the unpacked file has a legacy 8-bit red header,
+    read as RGB with green and blue 0. A mask paints through its red, which is the same."""
+    data = game_data()
+    from_archive = facegen._load(data, VANILLA_SCALP, {})
+    assert from_archive.ndim == 3 and from_archive.shape[0] > 0
+    face = facegen.composite_face(data, SK3, [(VANILLA_SCALP, NO_COLOR, 63)], {})
+    if Path(tt.SF_ASSETS).is_dir():
+        unpacked = facegen._load(data, VANILLA_SCALP, {}, assets=Path(tt.SF_ASSETS))
+        assert np.array_equal(from_archive[..., 0], unpacked[..., 0])
+        assert np.array_equal(face, facegen.composite_face(data, SK3, [(VANILLA_SCALP, NO_COLOR, 63)], {},
+                                                           assets=Path(tt.SF_ASSETS)))
+
+
 def test_a_kept_hair_paints_no_follicle_mask():
     """A kept human hair's NAM3 mask is drawn on the human face's UVs: on a furry face it would land
     in the wrong place, so only the race's own parts paint masks (Bad Dog, 2026-11-23)."""

@@ -89,8 +89,9 @@ def check_beard_models(plan, data_dir) -> None:
     races = sorted(race for race, rp in plan.races.items()
                    if any(bool(p.male.get('beard')) != bool(p.female.get('beard'))
                           for pairs in rp.heads.values() for p in pairs))
-    if races and not (Path(data_dir) / 'Meshes' / NO_MODEL).is_file():
-        raise CrowdError(f"{', '.join(races)}: crowd ruffs need Meshes\\{NO_MODEL} in Data, the model a "
+    from fsftools import game_files
+    if races and not game_files.get(data_dir).exists(Path('Meshes') / NO_MODEL):
+        raise CrowdError(f"{', '.join(races)}: crowd ruffs need Meshes\\{NO_MODEL} in Data or its archives, the model a "
                          f"ruff gives the sex without one; it isn't there. It ships with FSF")
 
 
@@ -464,7 +465,9 @@ class CrowdBuilder:
             self.notes.append(f"{mrph.editor_id}: no TMPP (performance path)")
             return
         folder = tmpp.get_string()
-        dat = self.data_dir / folder.replace('/', '\\') / 'morph.dat'
+        from fsftools import game_files
+        files = game_files.get(self.data_dir)
+        dat = files.path(Path(folder.replace('\\', '/')) / 'morph.dat')
         if not dat.exists():
             self.notes.append(f"{mrph.editor_id}: no morph.dat in {folder}")
             return
@@ -472,11 +475,11 @@ class CrowdBuilder:
         from pyn.pynifly import NifFile
         from pyn.sf_files import mesh_vertex_count
         from pyn.sf_morph import MorphFile
-        path = self.data_dir / 'Meshes' / nif
+        path = files.path(Path('Meshes') / nif.replace('\\', '/'))
         if not path.exists():
-            self.notes.append(f"{who}: {nif} isn't under Data\\Meshes yet (deploy it)")
+            self.notes.append(f"{who}: {nif} isn't in Data or its archives yet (deploy it)")
             return
-        mesh = self.data_dir / mesh_rel(NifFile(str(path)).shapes[0].mesh_paths()[0]).replace('\\', '/')
+        mesh = files.path(mesh_rel(NifFile(str(path)).shapes[0].mesh_paths()[0]).replace('\\', '/'))
         if mesh and os.path.exists(mesh):
             morph_verts, mesh_verts = MorphFile.from_file(str(dat)).num_vertices, mesh_vertex_count(str(mesh))
             if morph_verts != mesh_verts:
@@ -812,9 +815,11 @@ def copy_skeleton(plugins, plan: CrowdPlan, data_dir, dest) -> List[Path]:
         raise CrowdError(f"{cfg.editorid}: crowd race {cfg.crowd_race_editorid} isn't in the load order")
     paths = zip([s.get_string() for s in furry.get_subrecords('ANAM')],
                 [s.get_string() for s in vanilla.get_subrecords('ANAM')])
+    from fsftools import game_files
+    files = game_files.get(data_dir)
     for source, target in paths:
         for suffix in ('', '_facebones'):
-            src = data_dir / 'Meshes' / (os.path.splitext(source)[0] + suffix + '.nif')
+            src = files.path(Path('Meshes') / (os.path.splitext(source)[0] + suffix + '.nif').replace('\\', '/'))
             dst = dest / 'Meshes' / (os.path.splitext(target)[0] + suffix + '.nif')
             if not src.exists():
                 raise CrowdError(f"crowd skeleton {src} doesn't exist")

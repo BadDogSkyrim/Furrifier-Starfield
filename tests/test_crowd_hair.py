@@ -52,15 +52,23 @@ def furrify(work: Path, races: Path):
     return out, proc.stdout
 
 
-def test_without_assets_it_says_to_give_them(tmp_path):
-    """The vanilla crowd heads are in a BA2. Without --assets the crowd hair fit stops with an
-    error saying so, not a traceback (Bad Dog's run 11-26 died in a FileNotFoundError)."""
-    _, proc = run_furrifier(tmp_path, races_taking(tmp_path, ARMORS), assets=False)
-    said = proc.stdout + proc.stderr
-    assert proc.returncode == 2, said
-    assert 'Traceback' not in said, said
-    error = next((line for line in said.splitlines() if line.startswith('ERROR:')), '')
-    assert 'crowd_head' in error and 'give --assets' in error, said
+def test_without_assets_vanilla_comes_from_the_archives(tmp_path):
+    """The vanilla crowd heads and hairs are in BA2s. Without --assets the fit reads them from the
+    archives (it used to stop and ask for them), and makes exactly what it makes with them: the
+    archives win over --assets, which is only a fallback. (The unpacked assets were Meshes01's
+    copies, older than MeshesPatch's for 138 of 554 human nifs, 2026-12-22.)"""
+    races = races_taking(tmp_path, ARMORS)
+    made = {}
+    for assets in (True, False):
+        work = tmp_path / ('assets' if assets else 'archives')
+        work.mkdir()
+        out, proc = run_furrifier(work, races, assets=assets)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        made[assets] = {p.relative_to(out.parent).as_posix().lower(): p.read_bytes()
+                        for p in out.parent.rglob('*') if p.is_file() and p.suffix.lower() != '.log'}
+    assert sorted(made[False]) == sorted(made[True])
+    differ = sorted(k for k in made[True] if made[True][k] != made[False][k])
+    assert not differ, differ
 
 
 @pytest.fixture(scope='module')

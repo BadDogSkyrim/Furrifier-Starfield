@@ -7,6 +7,9 @@ replaces = [
     # the tests make their own.
     "C:/Modding/Starfield/Mods/FSF_test",
     "C:/Modding/Starfield/Mods/FSF_Gameplay",
+    # The Nexus kit, installed as mods for testing it: its archives are read now too.
+    "C:/Modding/Starfield/Mods/Furry_Starfield_0.5",
+    "C:/Modding/Starfield/Mods/Furry_Starfield_NPCs_0.5",
 ]
 # Data paths hidden by name, whichever mod deploys them.
 hide = ["FSFNPC.esm", "FSFNPC_test.esm", "FSFHair.esm"]

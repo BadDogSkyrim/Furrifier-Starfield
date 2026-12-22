@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from fsftools import records
+from fsftools import game_files, records
 from fsftools.config import RaceConfig
 from fsftools.records import (FLAG_EXTRA_PART, FLAG_FEMALE, FLAG_MALE, FLAG_PLAYABLE, KIND_COMPLEX,
                               KIND_MODULATION, KIND_SIMPLE, PART_FACIAL_HAIR)
@@ -286,8 +286,8 @@ class RaceAppearance:
                     continue
                 texture = entries[name][0]
                 options.append(TintOption(layer.slot, name, texture))
-                if not (data_dir / texture.replace('\\', '/')).exists():
-                    self.warnings.append(f"{layer.slot} {name}: {texture} is not loose in Data")
+                if not game_files.get(data_dir).exists(texture):
+                    self.warnings.append(f"{layer.slot} {name}: {texture} is not in Data or its archives")
             out[layer.slot] = options
         return out
 
@@ -298,11 +298,10 @@ class RaceAppearance:
         folder = self.cfg.scars_folder
         if folder is None:
             return None
-        where = data_dir / folder.replace('\\', '/')
-        if not where.is_dir():
-            self.problems.append(f"[scars] folder {folder} isn't in Data")
+        names = game_files.get(data_dir).list_dir(folder)
+        if not names:
+            self.problems.append(f"[scars] folder {folder} isn't in Data or its archives")
             return {}
-        names = {f.name.lower(): f.name for f in where.iterdir()}
         out = {name[:-len(SCAR_COLOR)]: f'{folder.rstrip(chr(92) + "/")}\\{names[name]}'
                for name in names if name.endswith(SCAR_COLOR)}
         for key in sorted(out):
