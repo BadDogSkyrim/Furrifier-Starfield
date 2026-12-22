@@ -2,32 +2,30 @@
 
 ## v0.5.0 (2026-12-22)
 
-The first release of the Starfield furrifier as a program you can run: no Python, no Blender.
+The furrifier makes all the NPCs in your current game furry. It reads your load order,
+decides which NPCs become foxes, hyenas or wolves (or stay human), and writes a plugin
+that changes them. It also fits the game's hairstyles to the furry heads, gives the crowds
+furry heads and outfits, and creates facegen files for every changed NPC.
 
-The furrifier makes Starfield's people furry. It reads your load order, decides which NPCs become
-foxes, hyenas or wolves (or stay human), and writes a plugin that changes them. It also fits the
-game's hairstyles to the furry heads, gives the crowds furry heads and outfits, and bakes every
-changed NPC's face.
-
-Furry Starfield's NPCs download is the same thing, already run on the base game. Run the furrifier
-yourself if your load order has mods that add or change NPCs, or if you want different choices:
-more wolves, no hyenas in the UC, a particular NPC as a fox.
+Furry Starfield's NPCs download is the same thing, already run on the base game only. Run
+the furrifier yourself if your load order has mods that add or change NPCs (which a lot of
+the DLCs do), or if you want different choices: more wolves, no hyenas in the UC, a
+particular NPC as a fox, etc.
 
 ### What you need
 
 - **Furry Starfield 0.5** from Nexus, installed and enabled. It holds the races, and the files the
-  furrifier works from: `Data\FSFTools\furrify`.
+  furrifier works from in `Data\FSFTools\furrify`.
 - Its requirements: SFSE and Character Creation Extended.
 - Windows, 64-bit.
 
-Don't use the furrifier's output and Furry Starfield's NPCs download together: both are
+Don't use the furrifier's output and Furry Starfield's NPCs download together: both contain
 `FSFNPC.esm` and `FSFHair.esm`. Pick one.
 
 ### Running it
 
-1. Unzip `sf_furrify-v0.5.0.zip` anywhere. Keep the folder together: the exe needs `_internal`
-   and `texconv.exe` beside it.
-2. Open a command prompt in that folder and run it, sending its output to a new, empty folder:
+1. Unzip `sf_furrify-v0.5.0.zip` anywhere. 
+2. Open a command prompt in that folder and run it, sending its output to a new, empty folder, e.g.:
 
    ```
    sf_furrify.exe --out "C:\Games\FurrifierOutput" --log "C:\Games\FurrifierOutput\furrify.log"
@@ -52,7 +50,7 @@ race or left human, NPCs left out. Its `[run]` table holds the usual options, so
 `sf_furrify.exe` does a full run: hair fitting, faces and crowds included.
 
 Edit a copy rather than the installed file, and point the furrifier at it with
-`--scheme "C:\path\to\scheme.toml"`: a mod manager will put its own copy back.
+`--scheme "C:\path\to\my_scheme.toml"`.
 
 The guides are in the `docs` folder:
 - `Scheme.md`: everything in scheme.toml;
@@ -66,10 +64,10 @@ The guides are in the `docs` folder:
 
 - Furry Starfield packs its files in BA2 archives. The furrifier reads them, and the game's own,
   where the game does: loose files first, then each plugin's archives in load order.
-- A full run takes about 15 minutes (base game and DLC: 1600 NPCs, 1500 hairs fitted, 1560
-  faces baked), and its output needs about **15 GB** of disk: the faces are written uncompressed,
-  as the Creation Kit writes them. Furry Starfield's NPCs download is smaller because its faces are
-  compressed.
-- Tested with Vortex. Mod Organizer 2 is untested.
+- A full run will take 15 minutes or more (base game and DLC: 1600 NPCs, 1500 hairs
+  fitted, 1560 faces baked), and its output needs about **15 GB** of disk: the faces are
+  written uncompressed, as the Creation Kit writes them. Furry Starfield's NPCs download
+  is smaller because its faces are compressed.
+- Tested with Vortex. Mod Organizer 2 is untested. Define `sf_furrify.exe` as a tool in MO and it *should* work.
 - `texconv.exe` is Microsoft's DirectXTex texture converter (MIT license), used for the face
   textures.
