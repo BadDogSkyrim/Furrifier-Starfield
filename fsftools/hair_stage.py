@@ -15,6 +15,9 @@ changed; the rest keep their files. A hair's cloth moves with it (hair_fit.fit_c
 extra parts (a hair tie, beads) are fitted with it, as one, and its fitted copy names their fitted
 copies.
 
+A hair already named for one of the heads (FSFCanine_...) is never a source, even if its race list
+names HumanRace (made_for).
+
 A hair is hand-made when another plugin (the race's, FSF.esm) defines a head part under the EditorID
 its fit would get (hand_made_hairs): edited by hand and taken in there. The stage doesn't fit it or
 write its records, and keeps the files the last fit wrote (FitCache.hold), in case they were edited
@@ -33,6 +36,7 @@ each race's player plugin adds to it, and each sex's fitted hairs. The player pl
 only one active (race_data), so none is a master: the hair plugin must load after them.
 """
 import fnmatch
+import os
 import hashlib
 import struct
 from dataclasses import dataclass, field
@@ -54,7 +58,7 @@ HAIR_PLUGIN = 'FSFHair.esm'
 # The head parts the character creator offers, by sex (Starfield.esm FLSTs). A race sees those
 # whose race list names it.
 CHARGEN_LISTS = {'MALE': 0x3D9AF, 'FEMALE': 0x3D9B0}   # HeadPartsChargenOptionsMale/Female
-FITTER_VERSION = 1            # bump when a change to the fit should refit every hair
+FITTER_VERSION = 2            # bump when a change to the fit should refit every hair
 # Every subrecord vanilla's hairs carry, plus TNAM. A hair with another (scripts, conditions) is
 # skipped: its references wouldn't be remapped.
 KNOWN_SUBS = {'EDID', 'FULL', 'MODL', 'FLLD', 'DATA', 'PNAM', 'NAM2', 'NAM3', 'RNAM', 'MNAM', 'HNAM', 'TNAM'}
@@ -166,6 +170,13 @@ def head_folder(head) -> str:
     return parts[1]
 
 
+def made_for(edid: str, prefixes) -> bool:
+    """Is this hair already made for one of the heads (FSFCanine_Male_Hair_Bob for FSFCanine)? Such
+    a hair isn't a source, though HumanRace may wear it too: it would be moved from the human head
+    to a furry one a second time."""
+    return any(edid.lower().startswith(p.lower() + '_') for p in prefixes)
+
+
 def wants(edid: str, include: List[str], exclude: List[str]) -> bool:
     """Does a race's [hair] include/exclude take this hair? Globs, any case; no include = all."""
     e = edid.lower()
@@ -214,6 +225,11 @@ class Assets:
         for root in [self.data_dir, self.assets]:
             if found is None and root is not None:
                 found = hair_fit.companion_path(Path(root) / 'Meshes' / model.replace('\\', '/'))
+        if found is None:
+            from fsftools import game_files
+            rel = Path('Meshes') / (os.path.splitext(model.replace('\\', '/'))[0] + '_facebones.nif')
+            files = game_files.get(self.data_dir)
+            found = files.path(rel) if files.exists(rel) else None
         return found
 
 
@@ -373,9 +389,10 @@ def load_head(plugins, assets: Assets, hdpt, log=print, kinds=tuple(MORPH_SUBS),
         key = None
     else:
         ears = hide.moved()
-        performance = stand_in.morphs['performance'] if stand_in is not None else \
-            assets.find(Path(dirs['performance']))
-        key = _load_morphs(Path(performance) / 'morph.dat').get(HIDE_EAR)
+        # The file, not its folder: an archive has no folders.
+        dat = Path(stand_in.morphs['performance']) / 'morph.dat' if stand_in is not None else \
+            assets.find(Path(dirs['performance']) / 'morph.dat')
+        key = _load_morphs(dat).get(HIDE_EAR)
     return HeadShape(shape, hair_fit.head_in_bone_space(shape, key), keys, dirs, ears, _digest(*files))
 
 
@@ -479,11 +496,10 @@ def _fit_part(plugins, assets: Assets, f: Fitted, shape, part, offsets, source: 
         f.files[Path('Geometries') / (mesh_name + '.mesh')] = mesh
     part_keys, _, _ = load_part_keys(plugins, assets, f.source, len(shape.positions))
     target_src = target.sources(part + offsets, ears_move_hair)
-    source_src = source.sources(part, ears_move_hair)
     counts = []
     for kind in list(f.morphs):
         keys = hair_fit.fit_keys(target.keys[kind], source.keys[kind], part_keys[kind], target_src,
-                                 source_src, target.shape, source.shape, shape)
+                                 target.shape, shape)
         if keys:
             f.files[Path(f.morphs[kind].replace('\\', '/')) / 'morph.dat'] = \
                 hair_fit.write_keys(keys, len(shape.positions))
@@ -767,6 +783,7 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
     theirs = hand_made_hairs(plugins, plugin_name)
     hand: Dict[str, list] = {}                 # sex -> the adult hand-made hairs, for chargen
     held = set()                               # the hand-made hairs' EditorIDs
+    prefixes = {prefix for prefix, _ in [*groups, *child_groups]}
     jobs =[HairJob(prefix, sex, head, members, False) for (prefix, sex), (head, members) in sorted(groups.items())] + \
         [HairJob(prefix, sex, head, members, True) for (prefix, sex), (head, members) in sorted(child_groups.items())]
     for job in jobs:
@@ -781,6 +798,8 @@ def run(plugins, data_dir: Path, races, out_dir: Path, plugin_name: str = HAIR_P
             hairs, source_head, kinds = source_hairs(plugins, source_race, sex), source_heads[sex], tuple(MORPH_SUBS)
         candidates = []
         for hdpt in hairs:
+            if made_for(hdpt.editor_id or '', prefixes):
+                continue
             takers = [r for r, cfg in job.members if wants(hdpt.editor_id, cfg.hair_include, cfg.hair_exclude)]
             if not takers:
                 continue

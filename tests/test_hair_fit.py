@@ -209,22 +209,29 @@ def test_keys_round_trip():
             assert (getattr(again[name], f)[m] == getattr(key, f)[m]).all(), (name, f)
 
 
-@tt.requires_assets('SF')
-def test_human_onto_human_keeps_the_morphs():
-    """Fitting human hair to the human head keeps each key vanilla gave the hair."""
-    head = vanilla(HUMAN_HEAD)
-    h = hair_fit.head_in_bone_space(head)
-    hair = vanilla(HAIR)
-    pts = hair.to_bone(hair.positions)
-    sources = hair_fit.sources(h.verts, pts)
-    for kind in ('chargen', 'performance'):
-        head_keys = human_keys(kind, 'head', len(head.positions))
-        part_keys = human_keys(kind, 'cropped_m', len(hair.positions))
-        out = hair_fit.fit_keys(head_keys, head_keys, part_keys, sources, sources, head, head, hair)
-        for name, key in part_keys.items():
-            if key.moved().any():
-                assert name in out, name
-                assert np.abs(out[name].pos - key.pos).max() < 1e-9, name
+def flat_shape(n, seed=2):
+    return hair_fit.Shape(b'', b'', np.random.default_rng(seed).normal(size=(n, 3)) * 0.1,
+                          np.zeros((0, 3), int), np.eye(3), 1.0, np.zeros(3))
+
+
+def flat_key(n, x):
+    """A key moving every vertex by x along X."""
+    return hair_fit.Key(np.tile([x, 0.0, 0.0], (n, 1)), np.zeros((n, 3)), np.zeros((n, 3)))
+
+
+def test_fitted_keys_follow_the_target_head_only():
+    """The target head's movement is the fitted part's, whatever the part or the human head did with
+    that key; a key only the part has (a hat) stays; one the target head lacks or doesn't move goes."""
+    head, part = flat_shape(50), flat_shape(5, seed=3)
+    src = hair_fit.sources(head.to_bone(head.positions), part.to_bone(part.positions))
+    target = {'jawOpen': flat_key(50, 0.01), 'browLowerer': flat_key(50, 0.03), 'lipPress': flat_key(50, 0.0)}
+    human = {'jawOpen', 'lipPress', 'humanOnly'}
+    own = {'jawOpen': flat_key(5, 0.5), 'lipPress': flat_key(5, 0.5), 'humanOnly': flat_key(5, 0.5),
+           'Hat': flat_key(5, 0.02)}
+    out = hair_fit.fit_keys(target, human, own, src, head, part)
+    assert set(out) == {'jawOpen', 'browLowerer', 'Hat'}
+    for name, x in (('jawOpen', 0.01), ('browLowerer', 0.03), ('Hat', 0.02)):
+        assert np.allclose(out[name].pos, [x, 0, 0]), name
 
 
 def test_transfer_turns_through_bone_space():

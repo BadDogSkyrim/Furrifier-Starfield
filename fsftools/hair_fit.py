@@ -21,7 +21,7 @@ import hashlib
 import struct
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -651,33 +651,21 @@ def transfer(key: Key, src: Sources, head: Shape, part: Shape) -> Key:
     return Key(carry(key.pos), carry(key.normal), carry(key.tangent))
 
 
-def _sum(*keys: Key, signs=None) -> Key:
-    signs = signs or [1] * len(keys)
-    return Key(*(sum(s * getattr(k, f) for s, k in zip(signs, keys)) for f in ('pos', 'normal', 'tangent')))
+def fit_keys(target_keys: Dict[str, Key], source_names: Iterable[str], part_keys: Dict[str, Key],
+             target_src: Sources, target: Shape, part: Shape) -> Dict[str, Key]:
+    """The fitted part's keys: each target-head key that moves it, copied onto it.
 
-
-def fit_keys(target_keys: Dict[str, Key], source_keys: Dict[str, Key], part_keys: Dict[str, Key],
-             target_src: Sources, source_src: Sources,
-             target: Shape, source: Shape, part: Shape) -> Dict[str, Key]:
-    """The fitted part's keys: one for each target-head key that moves it.
-
-    - The part and the source head both have the key: the part's own delta, plus the target's
-      delta minus the source's, each copied onto the part. Bethesda's tuning stays.
-    - Otherwise the target's delta copied onto the part.
-    Keys only the part has (a hat key) keep the part's delta. Keys only the source head has go.
-    `*_src`: the head vertices each part vertex draws on (HeadShape.sources)."""
+    The part's own delta for such a key doesn't count: it was made for the source head's movement,
+    and the part now sits on a head that moves its own way. A key only the part has (a hat key)
+    keeps its delta. One the source head has (`source_names`) and the target doesn't goes.
+    `target_src`: the head vertices each part vertex draws on (HeadShape.sources)."""
     out = {}
     for name, tk in target_keys.items():
-        moved_t = transfer(tk, target_src, target, part)
-        if name in part_keys and name in source_keys:
-            moved_s = transfer(source_keys[name], source_src, source, part)
-            key = _sum(part_keys[name], moved_t, moved_s, signs=[1, 1, -1])
-        else:
-            key = moved_t
+        key = transfer(tk, target_src, target, part)
         if key.moved().any():
             out[name] = key
     for name, pk in part_keys.items():
-        if name not in target_keys and name not in source_keys and pk.moved().any():
+        if name not in target_keys and name not in source_names and pk.moved().any():
             out[name] = pk
     return out
 

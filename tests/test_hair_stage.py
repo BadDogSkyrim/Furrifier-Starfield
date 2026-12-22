@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from fsftools.hair_stage import fitted_edid, race_list_edid, wants  # noqa: E402
+from fsftools.hair_stage import fitted_edid, made_for, race_list_edid, wants  # noqa: E402
 from tests import tt  # noqa: E402
 from tests.fsfdata import BUILTIN, RACES, SCHEME, game_data, with_kinds  # noqa: E402
 
@@ -30,6 +30,15 @@ def test_wants_takes_globs_in_any_case():
 def test_fitted_names():
     assert fitted_edid('Human_Female_Hair_Bob', 'FSFCanine') == 'FSFCanine_Female_Hair_Bob'
     assert fitted_edid('ModHair_Spiky', 'FSFCanine') == 'FSFCanine_ModHair_Spiky'
+
+
+def test_a_hair_named_for_a_head_is_made_for_it():
+    heads = {'FSFCanine', 'FSFFoxChild'}
+    assert made_for('FSFCanine_Male_Hair_Bob', heads)
+    assert made_for('fsfcanine_Male_Hair_Bob', heads), 'EditorIDs match in any case'
+    assert made_for('FSFFoxChild_Male_Child_Hair_Bob', heads)
+    assert not made_for('Human_Male_Hair_Bob', heads)
+    assert not made_for('FSFCanines_Hair', heads)
 
 
 def test_race_list_is_named_for_its_races_unless_all():
@@ -82,6 +91,7 @@ def records(path: Path):
     return p, {(r.signature, r.editor_id): r for r in p}
 
 
+HUMAN_RACE = 0x347D                  # Starfield.esm HumanRace
 HAIRS = ['Human_*_Hair_Cropped', 'Human_*_Hair_Even_Buzz_Back', 'Human_*_Hair_Flat_Top']
 
 
@@ -320,10 +330,10 @@ def test_a_plugin_numbered_past_the_light_range_is_repaired(fitted):
         int(recs[('MRPH', 'MORPH_FSFCanine_Female_Hair_Cropped')].form_id.value)
 
 
-def hand_made_view(tmp: Path, edid: str, model: str):
+def hand_made_view(tmp: Path, edid: str, model: str, human: bool = False):
     """game_data() with an FSF.esm that defines a female hair of its own, `edid`, its model `model`,
-    for the canine races: a fitted hair Bad Dog edited by hand and took into FSF.esm. Returns the
-    view and the record as (home file, object ID)."""
+    for the canine races: a fitted hair Bad Dog edited by hand and took into FSF.esm. `human`: its
+    race list names HumanRace too, as the live mod's does. Returns the view and the record as (home file, object ID)."""
     from esplib import Plugin, SubRecord
     from esplib.utils import FormID
     from fsftools import formids
@@ -340,6 +350,9 @@ def hand_made_view(tmp: Path, edid: str, model: str):
                          SubRecord('DATA', bytes([FLAG_PLAYABLE | FLAG_FEMALE])), SubRecord('PNAM', u32(PART_HAIR)),
                          SubRecord('RNAM', u32(int(by['HeadPartsFSFCanineRace'].form_id.value)))]
     fsf.add_record(rec)
+    races = [int.from_bytes(s.data, 'little') for s in by['HeadPartsFSFCanineRace'].get_subrecords('LNAM')]
+    if human and HUMAN_RACE not in races:
+        by['HeadPartsFSFCanineRace'].add_subrecord('LNAM', u32(HUMAN_RACE))
     fsf.save(over / 'FSF.esm')
     view = merged_view(game_data(), over, replaces=[], hide=[], where=tmp / 'view')
     return view, ('fsf.esm', formids.object_id(int(rec.form_id.value), fsf))
@@ -376,3 +389,17 @@ def test_a_hand_made_hair_is_left_alone(tmp_path):
     assert nif.read_bytes() != b'edited by hand'
     _, recs = records(out / 'FSFHair.esm')
     assert ('HDPT', edid) in recs
+
+
+def test_a_hair_made_for_a_furry_head_is_not_a_source(tmp_path):
+    """A hand-made canine hair whose race list names HumanRace too isn't a human hair: fitting it
+    would move it to the canine head twice (FSFCanine_FSFCanine_Female_Hair_Cropped)."""
+    out = tmp_path / 'mod'
+    edid = 'FSFCanine_Female_Hair_Cropped'
+    data, his = hand_made_view(tmp_path, edid, r'actors\human\mesh\hairs\cropped\cropped_f.nif', human=True)
+    log = hair_only(out, races_with(tmp_path, ['*_Hair_Cropped']), data)
+    plugin, recs = records(out / 'FSFHair.esm')
+    hairs = {e for sig, e in recs if sig == 'HDPT'}
+    assert 'FSFCanine_Male_Hair_Cropped' in hairs, log
+    assert not [e for e in hairs if edid in e], hairs
+    assert named(plugin, chargen_list(recs, CHARGEN_LISTS['FEMALE'])) == [his]
