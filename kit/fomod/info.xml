@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<fomod>
+    <Name>Furry Starfield</Name>
+    <Author>Bad Dog</Author>
+    <Version>0.5</Version>
+    <Description>Fox, hyena and wolf races for Starfield, playable and for NPCs.</Description>
+    <Groups>
+        <element>Races</element>
+    </Groups>
+</fomod>

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Furry Starfield installer. Static: build_fsf_kit.py fills the folders it names (Core, Fox,
+     Hyena, Wolf) and never rewrites this file. A race folder holds its plugin and its archives. -->
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+    <moduleName>Furry Starfield</moduleName>
+    <requiredInstallFiles>
+        <folder source="Core" destination="" />
+    </requiredInstallFiles>
+    <installSteps order="Explicit">
+        <installStep name="Player race">
+            <optionalFileGroups order="Explicit">
+                <group name="Play as" type="SelectExactlyOne">
+                    <plugins order="Explicit">
+                        <plugin name="Fox">
+                            <description>Play as a fox.</description>
+                            <files>
+                                <folder source="Fox" destination="" />
+                            </files>
+                            <typeDescriptor><type name="Optional" /></typeDescriptor>
+                        </plugin>
+                        <plugin name="Hyena">
+                            <description>Play as a hyena.</description>
+                            <files>
+                                <folder source="Hyena" destination="" />
+                            </files>
+                            <typeDescriptor><type name="Optional" /></typeDescriptor>
+                        </plugin>
+                        <plugin name="Wolf">
+                            <description>Play as a wolf.</description>
+                            <files>
+                                <folder source="Wolf" destination="" />
+                            </files>
+                            <typeDescriptor><type name="Optional" /></typeDescriptor>
+                        </plugin>
+                        <plugin name="Human">
+                            <description>Play as a human. The furry races are still in the game for NPCs.</description>
+                            <typeDescriptor><type name="Optional" /></typeDescriptor>
+                        </plugin>
+                    </plugins>
+                </group>
+            </optionalFileGroups>
+        </installStep>
+    </installSteps>
+</config>
