@@ -7,6 +7,35 @@ The tools have a home of their own: `sf_racecheck`, `sf_tintbake`, `uv_transfer`
 through `fsftools/deps.py`: the `PYNIFLY` environment variable, a development checkout, or the
 PyNifly extension installed in Blender. esplib comes from pip.
 
+- **The furrifier reads the game's archives.** Every file it needs, FSF's own and vanilla's, is
+  found loose in Data or in the BA2s, as the game finds it: loose first, then the archives of the
+  plugins in load order, the last loaded first, then the base game's. So it works on an installed
+  kit, where FSF is packed, and `--facegen` and `--hair` no longer need `--assets`, which is now
+  a fallback looked in after the archives: an unpacked copy can be older than a patch archive
+  (MeshesPatch.ba2 changes 138 vanilla human nifs). Needs esplib with Starfield BA2 reading (versions 2 and 3, LZ4).
+- **The furrifier as an exe.** `sf_furrify.spec` builds `dist/sf_furrify-v<version>.zip` with
+  PyInstaller: the exe with Python, PyNifly and esplib inside, texconv beside it, and the docs.
+  `fsftools.__version__` is its version, and the run banner shows it.
+- **New: `sf_bakepresets`** bakes the FaceGen of each race's chargen NPCs: its presets and the
+  player records its player plugin overrides (Player, ChargenFemalePlayer, the `_Swap` twins). The
+  CK's own bake of these can come out wrong: a female hyena preset had a human-shaped shade over the
+  head. Each bake goes with the plugin holding the NPC's winning record, so a player plugin ships its
+  own faces; `--install` puts them in those mod folders and sets aside other mods' old bakes of the
+  same NPCs. An NPC it can't bake, with no head parts or a tint texture that isn't there, is listed.
+
+- **New: `sf_cleanup`** finds the nif, mesh, mat, dds and morph.dat files in a mod folder that no
+  active plugin uses, following every nif and material. It only reports, unless told to `--move` them
+  to an Unused folder (`--put-back` undoes that) or `--delete` them. It knows the files the game loads
+  under names it makes up: FCT masks, `_thin`, `_overweight` and `_facebones` nifs, and NPCs' faces.
+  It says when an inactive plugin uses some of the files, and stops if a plugin is empty or isn't the
+  one deployed.
+- **Fitted hair follows the race's own head, and nothing else.** For each expression and body-shape
+  key the race's head has, a fitted hair now moves exactly as that head does. It used to add
+  whatever Bethesda had tuned for the human head, which on a furry head mostly stretched the hair.
+  Keys only the hair has (`Hat`) are kept. Every hair is fitted again on the next run.
+- **Hairs already made for a race's head aren't fitted to it again.** A hand-made hair whose race
+  list names HumanRace too was taken for a human hair, giving an `FSFCanine_FSFCanine_...` copy
+  moved twice. The next run drops those copies.
 - **`sf_racecheck` finds meshes that replace vanilla ones.** A nif made from a vanilla one and
   exported without a `mesh_path` of its own writes its `.mesh` over vanilla's name, and the human
   item changes shape with it. The check looks at every loose `.mesh` in Data, and says what changed,

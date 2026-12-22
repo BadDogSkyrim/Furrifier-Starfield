@@ -1,5 +1,15 @@
 # FSFTools TODO
 
+## Chargen "human shade" without CCE: the Null face region darkens
+
+**Status:** parked 2026-12-22; V0.5 requires Character Creation Extended. Notes, measurements and
+scripts: `C:\Modding\Wright\sf_null_region_shade\NOTES.md`.
+
+Without CCE's `bNormalizeBlendShapes`, the live chargen blend (and the CK's bake) darkens the face's
+Null area, outside every FCT region, to about 0.7 on a female hyena preset: a shade with the human
+outline of our FCT masks. Next: a CK experiment with test NPCs to find what sets the Null area's
+weight, then fix the race data if it comes from there.
+
 ## In-game test: is NNAM required in a facial-hair colour SimpleGroup?
 
 **Status:** waiting for Bad Dog to test (added 2026-11-26).

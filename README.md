@@ -13,6 +13,8 @@ They ship with FSF (Furry Starfield), and work for any custom race. Well, theore
 | `uv_transfer.py` | Paints part textures (head, eyes, hands...) onto a joined mesh's UV layout, as crowd heads need. Runs inside Blender to make the map, and from the command line to paint. |
 | `sf_texconv.py` | Converts PNG texture sets to DDS the way vanilla stores each kind. |
 | `sf_races.py` | Builds the races into FSF.esm: a new species copied from an existing one (its own records copied, the rest shared), then every child race. |
+| `sf_cleanup.py` | Finds the files in a mod folder that no active plugin uses, directly or through nifs and materials, and moves them out or deletes them when told to. |
+| `sf_bakepresets.py` | Bakes the FaceGen of each race's chargen presets and player records, and with `--install` puts each in the mod that holds its plugin. |
 
 ## Installing
 
