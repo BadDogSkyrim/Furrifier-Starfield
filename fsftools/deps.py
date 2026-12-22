@@ -49,7 +49,10 @@ def pynifly_dir():
 
 
 def setup():
-    """Put pyn and esplib on sys.path. Raises ImportError saying what's missing."""
+    """Put pyn and esplib on sys.path. Raises ImportError saying what's missing. The furrifier
+    exe (PyInstaller) has both bundled, and needs nothing."""
+    if getattr(sys, 'frozen', False):
+        return
     folder = pynifly_dir()
     if folder is None:
         raise ImportError("PyNifly not found: install the PyNifly extension in Blender, or set "

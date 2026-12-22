@@ -3,6 +3,8 @@ and makes the tools beside it (sf_tintbake, sf_racecheck...) importable by the m
 import os
 import sys
 
+__version__ = '0.5.0'
+
 from . import deps
 
 deps.setup()

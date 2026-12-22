@@ -13,3 +13,6 @@ tests/fixtures/vanilla/
 tests/fixtures/ck_bake/presets/
 # From the Felid race (another author's mod): kept out until cleared for publishing.
 tests/fixtures/pynifly/felidmalehead.nif
+# PyInstaller output (sf_furrify.spec).
+build/
+dist/
