@@ -1,5 +1,22 @@
 # FSFTools TODO
 
+## Never write through an existing file (Vortex hard links)
+**Status:** to do (added 2026-12-24).
+Vortex deploys staged files as hard links, so writing into an existing staged file also changes the
+live game's Data copy. Every output should go through `safe_write` (a new file renamed over the old).
+Still writing in place: `crowd_hair.py` (~234, ~237), `hair_stage.py` (~855), and `shutil.copy2` /
+`copyfile` over existing targets in `crowd_builder.py` (~827), `facegen.py` (~682) and
+`preset_bake.py` (~201-207).
+
+## Check whether the Constellation Modular Outfits mod's outfits block the tail
+
+**Status:** to do (added 2026-12-23).
+
+Check the outfits in "Constellation Modular Outfits - Tank Tops - Jackets - T-Shirts - Parkas"
+(https://www.nexusmods.com/starfield/mods/11631) on a furry race, and see whether any of them
+hide the tail. If one does, find out why from its ARMA slots, and decide whether the furrifier
+should handle it.
+
 ## Chargen "human shade" without CCE: the Null face region darkens
 
 **Status:** parked 2026-12-22; V0.5 requires Character Creation Extended. Notes, measurements and
