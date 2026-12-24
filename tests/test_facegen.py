@@ -324,6 +324,35 @@ def test_unmorphed_part_stays_close_to_the_ck(world):
 
 
 
+def hair_cloth(nif, edid):
+    """The BSClothExtraData blocks among a FaceGen shape's extra data."""
+    for kind, block in nif.blocks:
+        if kind == 'BSGeometry' and nif.strings[struct.unpack_from('<I', block)[0]] == edid:
+            return [nif.blocks[r] for r in facegen._geometry_fields(block)['extras']
+                    if nif.blocks[r][0] == 'BSClothExtraData']
+    raise AssertionError(f'no shape {edid}')
+
+
+def test_a_cloth_hairs_cloth_goes_on_its_facegen_shape(world):
+    """The CK copies a cloth hair's BSClothExtraData, which hangs off the hair nif's root, onto the
+    hair's FaceGen shape unchanged. Without it the game draws the Choppy Bob, whose ends are skinned
+    to cloth bones alone, not at all (Sarah, Julia Yang, 12-24)."""
+    edid = 'Human_Female_Hair_Choppy_Bob'
+    source = facegen.load_part_source(world['data'], part_named(world, edid), world['plugins'])
+    ours = facegen.read_nif(facegen.build_nif([(edid, source, facegen.bake_mesh(source, {}))]))
+    ck = facegen.read_nif((CK / 'fsftest' / 'Meshes' / 'Actors' / 'Character' / 'FaceGenData' / 'FaceGeom'
+                           / 'FSFTest.esm' / '00000809.NIF').read_bytes())
+    want = hair_cloth(ck, edid)
+    assert len(want) == 1
+    assert hair_cloth(ours, edid) == want
+
+
+def test_a_part_without_cloth_gets_no_cloth_block(world):
+    source = facegen.load_part_source(world['data'], part_named(world, 'FSFCanine_Male_RightEye'), world['plugins'])
+    nif = facegen.read_nif(facegen.build_nif([('FSFCanine_Male_RightEye', source, facegen.bake_mesh(source, {}))]))
+    assert 'BSClothExtraData' not in nif.types and hair_cloth(nif, 'FSFCanine_Male_RightEye') == []
+
+
 def test_a_morph_that_does_not_fit_its_mesh_names_the_part(world, tmp_path):
     """A part whose chargen morph.dat was made for another mesh stops the bake with a message naming
     the part, the morph and the nif, not an IndexError from deep in the bake. Here the male head's

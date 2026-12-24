@@ -146,6 +146,7 @@ class PartSource:
     tri_size: int
     num_verts: int
     morphs: Dict[str, MorphKey] = field(default_factory=dict)
+    cloth: Optional[bytes] = None    # the nif's BSClothExtraData block, if it has cloth
 
 
 @dataclass
@@ -205,12 +206,15 @@ def load_part_source(data_dir: Path, hdpt, plugins, assets: Optional[Path] = Non
     mesh = find_asset(Path('Geometries') / (mesh_name + '.mesh'), data_dir, assets, first).read_bytes()
     instance = nif.blocks[fields['skin']][1]
     shader = nif.blocks[fields['shader']][1]
+    cloth = [b for t, b in nif.blocks if t == 'BSClothExtraData']
+    if len(cloth) > 1:
+        raise ValueError(f"{hdpt.editor_id}: {modl} has {len(cloth)} cloth blocks; expected one at most")
     source = PartSource(
         edid=hdpt.editor_id, geometry=geo, skin_attach=extras['SkinAttach'],
         integer_data=extras['NiIntegerExtraData'], instance=instance,
         bone_data=nif.blocks[struct.unpack_from('<I', instance, 4)[0]][1], shader=shader,
         material=nif.strings[struct.unpack_from('<I', shader)[0]], mesh=mesh,
-        tri_size=tri_size, num_verts=num_verts)
+        tri_size=tri_size, num_verts=num_verts, cloth=cloth[0] if cloth else None)
     mnam = hdpt.get_subrecord('MNAM')
     if mnam is not None:
         mrph = plugins.resolve_reference(hdpt, 'MNAM')
@@ -292,13 +296,16 @@ _NIF_HEADER = b'Gamebryo File Format, Version 20.2.0.7\n\x07\x00\x02\x14\x01\x0c
 _NIF_STREAM = struct.pack('<I', 175) + b'\x01\x00\x03\x00\x00\x00\x01\x00' \
     + b'\x0c\xfe\xff\xff\xff\xff\xff\xff\xff\xc0\x82\x15\x00'
 _NIF_TYPES = ['BSFaceGenNiNode', 'BSGeometry', 'SkinAttach', 'NiIntegerExtraData',
-              'BSSkin::Instance', 'BSSkin::BoneData', 'BSLightingShaderProperty']
+              'BSSkin::Instance', 'BSSkin::BoneData', 'BSLightingShaderProperty', 'BSClothExtraData']
+_CLOTH = 7
 _ROOT_NAME = 'BSFaceGenNiNodeSkinned'
 _IDENTITY = struct.pack('<13f', 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1)
 
 
 def build_nif(shapes: List[Tuple[str, PartSource, BakedMesh]]) -> bytes:
-    """The FaceGen nif: a root, then six blocks per shape in the CK's order."""
+    """The FaceGen nif: a root, then six blocks per shape in the CK's order, seven for a part with
+    cloth. The CK moves a hair's cloth block from its nif's root onto the shape, after the shape's
+    other extra data, unchanged: the game needs it to draw the cloth bones' vertices."""
     strings = [_ROOT_NAME]
 
     def intern(s: str) -> int:
@@ -319,18 +326,23 @@ def build_nif(shapes: List[Tuple[str, PartSource, BakedMesh]]) -> bytes:
         path = f'Geometries\\{mesh.name}.mesh'.encode('latin1')
         f = _geometry_fields(source.geometry)
         flags = struct.unpack_from('<I', source.geometry, f['flags'])[0] | 0x00080000
+        extras = [base + 1, base + 2] + ([base + 3] if source.cloth is not None else [])
+        skin = base + 1 + len(extras)
         geometry = b''.join((
-            struct.pack('<II', name, 2), struct.pack('<II', base + 1, base + 2), source.geometry[8 + len(f['extras']) * 4:f['flags']],
+            struct.pack('<I', name), struct.pack(f'<I{len(extras)}I', len(extras), *extras),
+            source.geometry[8 + len(f['extras']) * 4:f['flags']],
             struct.pack('<I', flags), source.geometry[f['xform']:f['refs']],
-            struct.pack('<IIi', base + 3, base + 5, -1), b'\x01',
+            struct.pack('<IIi', skin, skin + 2, -1), b'\x01',
             struct.pack('<IIII', mesh.tri_size, mesh.num_verts, 0x40, len(path)), path, b'\0\0\0'))
         bones = struct.unpack_from('<I', source.skin_attach, 4)[0]
-        instance = b''.join((struct.pack('<III', 0, base + 4, bones), struct.pack('<i', -1) * bones,
+        instance = b''.join((struct.pack('<III', 0, skin + 1, bones), struct.pack('<i', -1) * bones,
                              struct.pack('<I', bones), struct.pack('<fff', 0, 1, 1) * bones))
         blocks += [(1, geometry),
                    (2, struct.pack('<I', skin_name) + source.skin_attach[4:]),
-                   (3, struct.pack('<I', material_name) + source.integer_data[4:]),
-                   (4, instance),
+                   (3, struct.pack('<I', material_name) + source.integer_data[4:])]
+        if source.cloth is not None:
+            blocks.append((_CLOTH, source.cloth))
+        blocks += [(4, instance),
                    (5, source.bone_data),
                    (6, struct.pack('<IIi', material, 0, -1))]
 
@@ -338,8 +350,9 @@ def build_nif(shapes: List[Tuple[str, PartSource, BakedMesh]]) -> bytes:
                      struct.pack('<I', len(children)), struct.pack(f'<{len(children)}I', *children), b'\x01\x00'))
     blocks[0] = (0, root)
 
-    out = [_NIF_HEADER, struct.pack('<I', len(blocks)), _NIF_STREAM, struct.pack('<H', len(_NIF_TYPES))]
-    for t in _NIF_TYPES:
+    types = _NIF_TYPES if any(t == _CLOTH for t, _ in blocks) else _NIF_TYPES[:_CLOTH]
+    out = [_NIF_HEADER, struct.pack('<I', len(blocks)), _NIF_STREAM, struct.pack('<H', len(types))]
+    for t in types:
         out += [struct.pack('<I', len(t)), t.encode('latin1')]
     out.append(struct.pack(f'<{len(blocks)}H', *[t for t, _ in blocks]))
     out.append(struct.pack(f'<{len(blocks)}I', *[len(b) for _, b in blocks]))
