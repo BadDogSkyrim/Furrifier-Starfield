@@ -123,13 +123,18 @@ def child_hairs(plugins, race) -> List:
 def section_heads(plugins, race) -> Dict[str, object]:
     """The race's face HDPT for each sex by the race's male and female head sections, for heads
     without sex flags (ChildRace's boy and girl heads)."""
+    return section_parts(plugins, race, PART_FACE)
+
+
+def section_parts(plugins, race, kind: int) -> Dict[str, object]:
+    """The race's first HDPT of type `kind` for each sex, by its male and female head sections."""
     out, sex = {}, None
     for sr in race.subrecords:
         if sr.signature in ('MNAM', 'FNAM'):
             sex = 'MALE' if sr.signature == 'MNAM' else 'FEMALE'
         elif sr.signature == 'HEAD' and sex is not None:
             h = plugins.resolve_form_id(sr.get_form_id(0), race.plugin)
-            if h is not None and records.part_type(h) == PART_FACE:
+            if h is not None and records.part_type(h) == kind:
                 out.setdefault(sex, h)
     return out
 

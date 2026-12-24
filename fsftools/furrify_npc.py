@@ -258,15 +258,33 @@ def npc_hair_parts(npc_rec, plugins, fitted_prefix: Optional[str] = None,
     """The NPC's own hair parts (HDPT type 3). Its eyebrows and beard sit on a human face; only
     the hair is kept. With `fitted_prefix` (the race head's, e.g. FSFCanine), a hair is swapped for
     its copy fitted to that head (hair_stage), when the load order has one; a hair without one keeps
-    its human shape. A child's hair is fitted once per sex: `sex` picks the copy."""
+    its human shape. A child's hair is fitted once per sex: `sex` picks the copy.
+
+    An NPC with no hair of its own wears its race's default hair for its sex, as the game gives it
+    (race_default_hair)."""
+    own = [part for part in (plugins.resolve_form_id(s.get_form_id(0), npc_rec.plugin)
+                             for s in npc_rec.get_subrecords('PNAM'))
+           if records.part_type(part) == PART_HAIR]
     out = []
-    for s in npc_rec.get_subrecords('PNAM'):
-        part = plugins.resolve_form_id(s.get_form_id(0), npc_rec.plugin)
-        if records.part_type(part) == PART_HAIR:
-            if fitted_prefix:
-                part = fitted_hair(plugins, part.editor_id or '', fitted_prefix, sex) or part
-            out.append(part)
+    for part in own or race_default_hair(npc_rec, plugins):
+        if fitted_prefix:
+            part = fitted_hair(plugins, part.editor_id or '', fitted_prefix, sex) or part
+        out.append(part)
     return out
+
+
+def race_default_hair(npc_rec, plugins) -> List[object]:
+    """The hair the game puts on an NPC with none of its own: the first hair in its race's head
+    section for its sex. ChildRace gives girls Whitney Curls (Cora Coe, Sona) and boys Afro Curls;
+    HumanRace gives women the Choppy Bob and men Cropped. [] if the race gives none."""
+    from fsftools.hair_stage import section_parts
+    from fsftools.load_order import npc_sex
+    rnam = npc_rec.get_subrecord('RNAM')
+    race = plugins.resolve_form_id(rnam.get_form_id(0), npc_rec.plugin) if rnam is not None else None
+    if race is None:
+        return []
+    part = section_parts(plugins, race, PART_HAIR).get(npc_sex(npc_rec))
+    return [part] if part is not None else []
 
 
 def npc_jewelry(npc_rec, plugins, prefix: Optional[str]) -> Tuple[List[object], List[Tuple[str, Optional[str]]]]:

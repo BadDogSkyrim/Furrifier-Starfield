@@ -17,6 +17,9 @@ class Sub:
     def get_form_id(self, offset=0):
         return struct.unpack_from('<I', self.data, offset)[0]
 
+    def get_uint32(self):
+        return struct.unpack_from('<I', self.data)[0]
+
 
 class Rec:
     def __init__(self, edid, subs):
@@ -76,6 +79,47 @@ def test_only_the_hair_part_is_kept():
     npc = Rec('SomeNPC', [Sub('PNAM', struct.pack('<I', i)) for i in (1, 2, 3, 4, 99)])
     assert [p.editor_id for p in npc_hair_parts(npc, Plugins(parts))] == ['Hair_Bob']
     assert npc_hair_parts(Rec('Bald', []), Plugins(parts)) == [], "no head parts: nothing to keep"
+
+
+def child_race():
+    """ChildRace's head sections: a part list for boys (MNAM), then one for girls (FNAM)."""
+    def head(i):
+        return Sub('HEAD', struct.pack('<I', i))
+    return Rec('ChildRace', [Sub('EDID', b'ChildRace\0'), Sub('MNAM', b''), head(10), head(11),
+                             Sub('FNAM', b''), head(20), head(21)])
+
+
+def kid(edid, female, parts=()):
+    return Rec(edid, [Sub('ACBS', struct.pack('<I', 1 if female else 0)), Sub('RNAM', struct.pack('<I', 99))]
+               + [Sub('PNAM', struct.pack('<I', i)) for i in parts])
+
+
+def race_world():
+    return Plugins({99: child_race(),
+                    10: hdpt('Human_Child_Head_Boy', 1), 11: hdpt('Human_Child_Hair_Afro_Curls', 3),
+                    20: hdpt('Human_Child_Head_Girl', 1), 21: hdpt('Human_Child_Hair_Whitney_Curls', 3),
+                    30: hdpt('Human_Child_Head_CoraCoe', 1), 31: hdpt('Human_Child_Hair_Bob', 3),
+                    40: hdpt('FSFFox_Child_Female_Child_Hair_Whitney_Curls', 3),
+                    41: hdpt('FSFFox_Child_Male_Child_Hair_Afro_Curls', 3)})
+
+
+def test_an_npc_without_hair_wears_its_races_default_for_its_sex():
+    """The game gives an NPC with no hair part of its own its race's default hair for its sex (the
+    race's head section). Cora Coe has her own head but no hair, so in vanilla she wears ChildRace's
+    girl hair, Whitney Curls; we dropped it and left her bald. 93 NPCs were (2026-12-24)."""
+    world = race_world()
+    cora = kid('COM_CoraCoe', True, [30])
+    assert [p.editor_id for p in npc_hair_parts(cora, world)] == ['Human_Child_Hair_Whitney_Curls']
+    assert [p.editor_id for p in npc_hair_parts(cora, world, 'FSFFox_Child', 'FEMALE')] == \
+        ['FSFFox_Child_Female_Child_Hair_Whitney_Curls'], 'and swapped for its fitted copy'
+    comrak = kid('SFBGS001_MQ05_ComrakAbbas', False)
+    assert [p.editor_id for p in npc_hair_parts(comrak, world, 'FSFFox_Child', 'MALE')] == \
+        ['FSFFox_Child_Male_Child_Hair_Afro_Curls'], 'no head parts at all: the same'
+
+
+def test_an_npcs_own_hair_wins_over_its_races_default():
+    world = race_world()
+    assert [p.editor_id for p in npc_hair_parts(kid('Bobbed', True, [30, 31]), world)] == ['Human_Child_Hair_Bob']
 
 
 def test_assets_folder_is_searched_after_data(tmp_path):
